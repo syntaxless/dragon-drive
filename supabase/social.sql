@@ -231,3 +231,20 @@ begin
 end $$;
 revoke all on function public.app_stats() from public, anon;
 grant execute on function public.app_stats() to authenticated;
+
+-- Dyno runs from the Dyno Logger app (same as dyno.sql).
+alter table public.drives drop constraint if exists drives_kind_check;
+alter table public.drives add constraint drives_kind_check check (kind in ('drive','post','dyno'));
+
+create or replace function public.guard_dyno() returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if new.kind = 'dyno' then
+    new.pts := '[]'::jsonb;
+    if octet_length(new.stats::text) > 20000 then
+      raise exception 'Dyno run is too large' using errcode = '22001';
+    end if;
+  end if;
+  return new;
+end $$;
+drop trigger if exists guard_dyno on public.drives;
+create trigger guard_dyno before insert or update on public.drives for each row execute function public.guard_dyno();
