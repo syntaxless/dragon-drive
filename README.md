@@ -72,7 +72,7 @@ Sync uses a free [Supabase](https://supabase.com) project with email sign-in lin
 
 **Social features** (profiles, following, shared drives, kudos, comments, public garage): run `supabase/social.sql` in the SQL editor after `setup.sql`. Visibility rules live in the database, so the app can't show a drive to someone who isn't allowed to see it.
    Then run `supabase/vehicle-pages.sql` (vehicle descriptions and extra photos). New projects get it from social.sql already.
-   Also run `supabase/follow-burnout.sql` (everyone follows @burnout) and `supabase/announcements.sql` (verified accounts can post announcements to every feed). Then `supabase/routes.sql` (planned routes you can share so a cruise follows the same line) and `supabase/stats-dashboard.sql` (a stats panel for verified accounts at the top of the feed). social.sql already includes all of these for new projects.
+   Also run `supabase/follow-burnout.sql` (everyone follows @burnout) and `supabase/announcements.sql` (verified accounts can post announcements to every feed). Then `supabase/routes.sql` (planned routes you can share so a cruise follows the same line) and `supabase/stats-dashboard.sql` (a stats panel for verified accounts at the top of the feed). Then `supabase/dyno.sql` (dyno runs posted from the Dyno Logger app). social.sql already includes all of these for new projects.
 
 **Safety** (needed for the App Store): run `supabase/safety.sql`. It adds Delete account, Report and Block, and records when someone accepted the Terms. Reports email burnout@turboloser.co (same Resend key as the signup emails); handle them with the queries in `supabase/moderation.sql`.
 

@@ -124,6 +124,8 @@ label.check input{margin-top:3px;accent-color:var(--accent)}
 .card-title{padding:0 14px 8px;min-width:0}
 .card-title h3{font-size:20px;overflow-wrap:anywhere}
 .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:4px 14px 10px}
+.dyno-media{padding:0 14px 10px}.panel.dyno-media{padding:12px}.dyno-curve{display:block;width:100%;height:120px;background:var(--surface-2);border-radius:10px}.panel .dyno-curve{height:170px}
+.dyno-key{display:flex;gap:10px;margin-top:6px}a.kudos{text-decoration:none;color:var(--accent);font-weight:600}
 .stat{min-width:0}
 .stat .k{font-size:12px;color:var(--muted);letter-spacing:.04em}
 .stat .v{font-family:var(--display);font-weight:600;font-size:22px;font-variant-numeric:tabular-nums;line-height:1.1}
@@ -676,8 +678,10 @@ const Social=(()=>{
   function row(d){const pts=sharePts(d).map(p=>[r5(p[0]),r5(p[1]),p[2],r2(p[3]),p[4]==null?null:Math.round(p[4]),r2(p[5]),r2(p[6]),r2(p[7])]);
     return{id:d.id,visibility:d.vis||S.settings.defaultVis||"followers",title:d.title,vehicle:vehPriv(d.vehicle)?"":(d.vehicle||""),source:d.source||"",start:new Date(d.start).toISOString(),stats:d.stats,pts,photo:!!d.photo}}
   // Announcements share the drives table (kind "post"); keep them out of everything that expects a route.
-  function toPost(r){const me=Sync.user&&Sync.user.uid;return{id:r.id,who:r.user_id===me?"me":"u:"+r.user_id,uid:r.user_id,remote:true,post:true,body:r.body||"",start:Date.parse(r.start)}}
-  function split(rows){const out=[];for(const r of rows||[]){if(r.kind==="post")SOC.posts.set(r.id,toPost(r));else out.push(r)}return out}
+  // Dyno runs from the Dyno Logger app (kind "dyno", supabase/dyno.sql) ride along with them: no route, peaks and a curve in stats.
+  function toPost(r){const me=Sync.user&&Sync.user.uid;return{id:r.id,who:r.user_id===me?"me":"u:"+r.user_id,uid:r.user_id,remote:true,post:true,body:r.body||"",start:Date.parse(r.start),
+    dyno:r.kind==="dyno"?{title:r.title,vehicle:r.vehicle||"",source:r.source||"Dyno Logger",s:r.stats||{},vis:r.visibility}:null}}
+  function split(rows){const out=[];for(const r of rows||[]){if(r.kind==="post"||r.kind==="dyno")SOC.posts.set(r.id,toPost(r));else out.push(r)}return out}
   function toRoute(r){return{id:r.id,who:"u:"+r.user_id,remote:true,title:r.title,pts:r.pts,dist:r.dist,mode:r.mode,vis:r.visibility,created:Date.parse(r.created_at)}}
   function toLocal(r){const p=SOC.profiles.get(r.user_id);return{id:r.id,who:"u:"+r.user_id,remote:true,title:r.title,vehicle:r.vehicle,source:r.source,start:Date.parse(r.start),stats:r.stats,pts:r.pts,photo:r.photo,vis:r.visibility}}
   const vehPriv=n=>!!(S.settings.garage&&S.settings.garage[n]&&S.settings.garage[n].priv);
@@ -691,6 +695,7 @@ const Social=(()=>{
       const f=await J("/rest/v1/follows?select=followee&follower=eq."+u.uid);SOC.following=new Set(f.map(x=>x.followee));
       const ids=[...SOC.following];
       if(ids.length){addProfiles(await J("/rest/v1/profiles?select=*&id="+inList(ids)));SOC.drives=split(await J("/rest/v1/drives?select=*&user_id="+inList(ids)+"&order=start.desc&limit=60")).map(toLocal)}else SOC.drives=[];
+      try{split(await J("/rest/v1/drives?select=*&kind=eq.dyno&user_id=eq."+u.uid+"&order=start.desc&limit=20"))}catch(e){} // your own dyno runs; needs dyno.sql
       try{const ps=await J("/rest/v1/drives?select=*&kind=eq.post&order=start.desc&limit=20");const pu=[...new Set(ps.map(x=>x.user_id))].filter(id=>!SOC.profiles.has(id));if(pu.length)addProfiles(await J("/rest/v1/profiles?select=*&id="+inList(pu)));split(ps)}catch(e){}
       if(ids.length)try{const rs=await J("/rest/v1/routes?select=*&user_id="+inList(ids)+"&order=created_at.desc&limit=30");SOC.routes=new Map(rs.map(r=>[r.id,toRoute(r)]))}catch(e){}
       await loadReactions([...SOC.posts.keys(),...SOC.drives.map(d=>d.id),...Object.keys(S.pub||{})]);
@@ -1206,25 +1211,53 @@ async function fillAdminStats(){const el=$("#adm-stats");if(!el)return;let x;
   ${statBlock("Shared drives",n(x.shared))}${statBlock("Follows",n(x.follows))}${statBlock("Kudos",n(x.kudos))}
   ${statBlock("Comments",n(x.comments))}${statBlock("Vehicles",n(x.vehicles))}${statBlock("Planned routes",n(x.routes))}</div>`}
 function linkify(t){return esc(t).replace(/https?:\/\/[^\s<]+[^\s<.,!?)]/g,u=>`<a href="${u}" target="_blank" rel="noopener">${u}</a>`)}
-function postCard(d){const p=person(d.who),n=commentsOf(d).length;
+// A dyno run posted from the Dyno Logger app: peaks, the curve, and a link that opens the chart in the Virtual Dyno.
+const DYNO_LINK=/^https:\/\/dyno\.turboloser\.co\/#c=[\w-]+$/;
+function dynoNum(v,dec){const n=Number(v);return isFinite(n)?n.toFixed(dec||0):"–"}
+function dynoCurve(s,big){const c=(Array.isArray(s.curve)?s.curve:[]).filter(r=>Array.isArray(r)&&r.length>=4&&isFinite(r[0])&&isFinite(r[1])).slice(0,400);
+  if(c.length<2)return"";const W=320,H=big?170:120,P=6;const xs=c.map(r=>+r[0]),x0=Math.min(...xs),x1=Math.max(...xs);
+  const ys=c.flatMap(r=>[r[1],r[2],r[3]]).filter(v=>v!=null&&isFinite(v)).map(Number),y1=Math.max(...ys)*1.05||1;
+  const line=(i,col)=>{const pts=c.filter(r=>r[i]!=null&&isFinite(r[i])).map(r=>((+r[0]-x0)/((x1-x0)||1)*(W-2*P)+P).toFixed(1)+","+(H-P-(+r[i]/y1)*(H-2*P)).toFixed(1)).join(" ");
+    return pts?`<polyline points="${pts}" fill="none" stroke="${col}" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>`:""};
+  return `<svg class="dyno-curve" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Power and torque curve">${line(3,"var(--route)")}${line(2,"var(--hl)")}${line(1,"var(--accent)")}</svg>
+    <div class="dyno-key muted small"><span style="color:var(--accent)">■ HP</span><span style="color:var(--hl)">■ LB-FT</span><span style="color:var(--route)">■ WHP</span><span class="spacer"></span><span>${esc(dynoNum(x0))}–${esc(dynoNum(x1))} ${s.axis==="MPH"?"MPH":"RPM"}</span></div>`}
+function dynoStats(s){  return statBlock("Peak power",dynoNum(s.hp),"HP")+statBlock("Peak torque",s.tq!=null?dynoNum(s.tq):"–",s.tq!=null?"LB-FT":"")+statBlock(s.boost!=null?"Peak boost":"Wheel power",s.boost!=null?dynoNum(s.boost,1):dynoNum(s.whp),s.boost!=null?"PSI":"WHP")}
+function dynoLink(s){return typeof s.link==="string"&&s.link.length<16000&&DYNO_LINK.test(s.link)?s.link:""}
+function dynoCard(d){const p=person(d.who),y=d.dyno,s=y.s,n=commentsOf(d).length;
+  return `<article class="card dyno"><button class="open-link" data-post="${d.id}" aria-label="Open ${esc(y.title||"dyno run")}">
+    <div class="card-head">${p.handle?`<span data-user="${esc(p.handle)}" class="user-link">${avatar(p)}</span>`:avatar(p)}<div style="min-width:0"><div style="font-weight:600">${p.handle?`<span data-user="${esc(p.handle)}">${nameHtml(p)}</span>`:esc(p.name)}</div><div class="muted small">${ago(d.start)}${y.vehicle?" · "+esc(y.vehicle):""}</div></div><span class="spacer"></span><span class="head-tags"><span class="chip">${esc(y.source)}</span></span></div>
+    <div class="card-title"><h3>${esc(y.title||"Dyno run")}</h3></div>
+    <div class="stats">${dynoStats(s)}</div>
+    <div class="dyno-media">${dynoCurve(s)}</div></button>
+    <div class="card-foot"><button class="kudos" data-kudos="${d.id}" aria-pressed="${kudosMine(d)}" aria-label="Kudos" ${d.who==="me"?"disabled":""}>${heart}<span>${kudosCount(d)}</span></button>
+      <button class="kudos" data-post="${d.id}" aria-label="Comments"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg><span>${n}</span></button>
+      <span class="spacer"></span>${dynoLink(s)?`<a class="kudos" href="${esc(dynoLink(s))}" target="_blank" rel="noopener">Open in Virtual Dyno</a>`:""}</div></article>`}
+function postCard(d){if(d.dyno)return dynoCard(d);const p=person(d.who),n=commentsOf(d).length;
   return `<article class="card post"><div class="card-head">${p.handle?`<span data-user="${esc(p.handle)}" class="user-link">${avatar(p)}</span>`:avatar(p)}<div style="min-width:0"><div style="font-weight:600">${p.handle?`<span data-user="${esc(p.handle)}">${nameHtml(p)}</span>`:esc(p.name)}</div><div class="muted small">${ago(d.start)}</div></div><span class="spacer"></span><span class="head-tags"><span class="chip run">Announcement</span></span></div>
     <p class="post-body">${linkify(d.body)}</p>
     <div class="card-foot"><button class="kudos" data-kudos="${d.id}" aria-pressed="${kudosMine(d)}" aria-label="Kudos" ${d.who==="me"?"disabled":""}>${heart}<span>${kudosCount(d)}</span></button>
       <button class="kudos" data-post="${d.id}" aria-label="Comments"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg><span>${n}</span></button></div></article>`}
+function dynoDetail(d){const y=d.dyno,s=y.s,l=dynoLink(s);
+  return `<div class="card-title" style="padding:0"><h2 style="margin:0">${esc(y.title||"Dyno run")}</h2></div>
+    <div class="muted small">${y.vehicle?esc(y.vehicle)+" · ":""}${esc(y.source)}${s.pull&&s.pulls>1?` · pull ${dynoNum(s.pull)} of ${dynoNum(s.pulls)}`:""}</div>
+    <div class="detail-stats">${dynoStats(s)}${s.boost!=null?statBlock("Wheel power",dynoNum(s.whp),"WHP"):""}${s.hpAt!=null?statBlock("Peak power at",isFinite(s.hpAt)?Math.round(s.hpAt).toLocaleString():"–",s.axis==="MPH"?"MPH":"RPM"):""}</div>
+    <div class="panel dyno-media">${dynoCurve(s,true)}${s.k?`<p class="muted small" style="margin:8px 0 0">${esc(String(s.k).slice(0,300))}</p>`:""}</div>
+    ${l?`<a class="btn primary" href="${esc(l)}" target="_blank" rel="noopener" style="color:var(--accent-fg);align-self:flex-start">Open in Virtual Dyno</a>`:""}
+    <p class="muted small" style="margin:0">Estimated from a road log by the Virtual Dyno.</p>`}
 function openPost(id){const d=Social.SOC.posts.get(id);if(!d)return;if(DETAIL_MAP){DETAIL_MAP.remove();DETAIL_MAP=null}SHEET={kind:"post",id};const sh=$("#sheet");const p=person(d.who);
   sh.innerHTML=`<div class="sheet-bar"><div class="wrap"><button class="btn ghost" id="sh-x" type="button">← Back</button><span class="spacer"></span>${d.who==="me"?'<button class="btn ghost" id="p-del" type="button">Delete</button>':Social.ready()?'<button class="btn ghost" id="p-report" type="button">Report</button>':""}</div></div>
   <div class="wrap body stack">
     <div class="row">${p.handle?`<a href="#u/${esc(p.handle)}" class="user-link">${avatar(p)}</a>`:avatar(p)}<div><div style="font-weight:600">${p.handle?`<a href="#u/${esc(p.handle)}" style="color:inherit">${nameHtml(p)}</a>`:esc(p.name)}</div><div class="muted small">${new Date(d.start).toLocaleString(undefined,{weekday:"short",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})}</div></div></div>
-    <p class="post-body" style="font-size:17px">${linkify(d.body)}</p>
+    ${d.dyno?dynoDetail(d):`<p class="post-body" style="font-size:17px">${linkify(d.body)}</p>`}
     <div class="panel"><div class="row"><h3>Kudos & comments</h3><span class="spacer"></span><button class="kudos" data-kudos="${d.id}" aria-pressed="${kudosMine(d)}" aria-label="Kudos" ${d.who==="me"?"disabled":""}>${heart}<span>${kudosCount(d)}</span></button></div>
       <div class="stack">${commentsHtml(d)}</div>
       ${Social.ready()?`<form class="row" id="pc-form"><input type="text" id="pc-in" placeholder="Add a comment" style="flex:1;min-width:0" maxlength="280"><button class="btn" type="submit">Post</button></form>`:""}</div>
   </div>`;
   sh.hidden=false;document.body.style.overflow="hidden";$("#sh-x").onclick=closeSheet;
   wireReports(sh,d,()=>openPost(d.id));
-  const prp=$("#p-report");if(prp)prp.onclick=()=>reportSheet({kind:"post",id:d.id,uid:d.uid,excerpt:d.body,what:"this post",done:b=>{if(b)closeSheet()}});
+  const prp=$("#p-report");if(prp)prp.onclick=()=>reportSheet({kind:"post",id:d.id,uid:d.uid,excerpt:d.dyno?(d.dyno.title||"Dyno run"):d.body,what:d.dyno?"this dyno run":"this post",done:b=>{if(b)closeSheet()}});
   const f=$("#pc-form");if(f)f.onsubmit=async e=>{e.preventDefault();const v=$("#pc-in").value.trim();if(!v)return;try{await Social.comment(d.id,v)}catch(err){toast("Couldn't post the comment");return}openPost(d.id);toast("Comment posted")};
-  const del=$("#p-del");if(del)del.onclick=async()=>{if(!confirm("Delete this announcement for everyone?"))return;try{await Social.unannounce(d.id);closeSheet();toast("Announcement deleted")}catch(e){toast("Couldn't reach the server")}};
+  const del=$("#p-del");if(del)del.onclick=async()=>{const w=d.dyno?"dyno run":"announcement";if(!confirm(d.dyno?"Delete this dyno run from Dragon Drive?":"Delete this announcement for everyone?"))return;try{await Social.unannounce(d.id);closeSheet();toast(w[0].toUpperCase()+w.slice(1)+" deleted")}catch(e){toast("Couldn't reach the server")}};
 }
 
 /* ================= data sources ================= */
