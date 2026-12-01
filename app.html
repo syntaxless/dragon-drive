@@ -2292,8 +2292,10 @@ async function downscale(file,max){
     c.getContext("2d").drawImage(im,0,0,c.width,c.height);return await new Promise((res,rej)=>c.toBlob(b=>b?res(b):rej(new Error("encode")),"image/jpeg",0.86));
   }finally{URL.revokeObjectURL(url)}
 }
+// Speed (m/s) goes in each point's <extensions><speed>, which the Virtual Dyno and Video Overlay read, so a drive put
+// through the dyno uses the device's own speed (Doppler) instead of speed worked out from positions.
 function exportGpx(d){
-  const pts=d.pts.map(p=>`<trkpt lat="${p[0]}" lon="${p[1]}">${p[4]!=null?`<ele>${p[4]}</ele>`:""}<time>${new Date(p[2]).toISOString()}</time></trkpt>`).join("");
+  const pts=d.pts.map(p=>`<trkpt lat="${p[0]}" lon="${p[1]}">${p[4]!=null?`<ele>${p[4]}</ele>`:""}<time>${new Date(p[2]).toISOString()}</time>${p[3]!=null&&isFinite(p[3])?`<extensions><speed>${p[3]}</speed></extensions>`:""}</trkpt>`).join("");
   const xml=`<?xml version="1.0" encoding="UTF-8"?><gpx version="1.1" creator="Dragon Drive" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>${esc(d.title)}</name><trkseg>${pts}</trkseg></trk></gpx>`;
   saveFile(new Blob([xml],{type:"application/gpx+xml"}),d.title.replace(/[^\w]+/g,"-")+".gpx");
 }
