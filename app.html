@@ -627,12 +627,16 @@ const Sync=(()=>{
     const vehicles=[...(newer.settings.vehicles&&newer.settings.vehicles.length?newer.settings.vehicles:local.settings.vehicles)];
     return{...local,settingsAt:newer.settingsAt||0,settings:{...local.settings,...newer.settings,vehicles},deleted:[...gone],routes:[...rby.values()].sort((a,b)=>(b.created||0)-(a.created||0)),drives:[...local.drives.filter(d=>d.who!=="me"||d.sample),...by.values()].sort((a,b)=>b.start-a.start)};
   }
+  // A cover photo changed on another device or in the Dyno Logger app or Virtual Dyno (newer photoAt): forget the copy
+  // kept on this phone, so the next look fetches the new one from the account.
+  async function dropStaleCovers(a,b){const A=(a.settings&&a.settings.garage)||{},B=(b.settings&&b.settings.garage)||{};
+    for(const [n,g] of Object.entries(B)){const o=A[n];if(g&&g.photoAt&&o&&o.photoAt&&o.photoAt!==g.photoAt)await photos.del("veh:"+n,true)}}
   async function run(){
     if(!on()||!ses)return;if(busy){again=true;return}busy=true;status="Syncing…";
     try{
       const r=await api("/rest/v1/snapshots?select=data&user_id=eq."+ses.uid);if(!r.ok)throw new Error("read "+r.status);
       const rows=await r.json();const before=JSON.stringify(mineOnly(S));
-      if(rows[0]&&rows[0].data){const m=merge(S,rows[0].data);if(JSON.stringify(mineOnly(m))!==before){S=m;dropExamples();mem=S;lastSJ=JSON.stringify(S.settings);try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}if(!(SHEET&&!$("#sheet").hidden))rerender();loadAvatar()}}
+      if(rows[0]&&rows[0].data){const m=merge(S,rows[0].data);if(JSON.stringify(mineOnly(m))!==before){await dropStaleCovers(S,m);S=m;dropExamples();mem=S;lastSJ=JSON.stringify(S.settings);try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}if(!(SHEET&&!$("#sheet").hidden))rerender();loadAvatar()}}
       const w=await api("/rest/v1/snapshots",{method:"POST",headers:{"Content-Type":"application/json",Prefer:"resolution=merge-duplicates,return=minimal"},body:JSON.stringify({user_id:ses.uid,data:mineOnly(S),updated_at:new Date().toISOString()})});
       if(!w.ok)throw new Error("write "+w.status);try{await Social.push()}catch(e){}status="Synced "+new Date().toLocaleTimeString([], {hour:"numeric",minute:"2-digit"});
     }catch(e){status=navigator.onLine===false?"Offline, will sync later":"Sync problem, will retry";clearTimeout(timer);timer=setTimeout(run,30000)}
@@ -1109,9 +1113,18 @@ const DYNO_FIELDS=[
   {k:"cd",label:"Drag coefficient",min:0.05,max:2,hint:"Cd"},
   {k:"areaM2",label:"Frontal area",unit:"m²",min:0.2,max:20},
   {k:"crr",label:"Rolling resistance",min:0.001,max:0.1,hint:"Crr"},
-  {k:"lossPct",label:"Drivetrain loss",unit:"%",min:0,max:60}];
+  {k:"lossPct",label:"Drivetrain loss",unit:"%",min:0,max:60},
+  // Shared with the Dyno Logger app's garage (garage-sync.sql): fuel tank in litres, the dyno's throttle threshold for a
+  // pull, and engine RPM per MPH in the pull gear (shown per km/h in metric).
+  {k:"tankL",label:"Fuel tank",vol:true,min:4,max:230},
+  {k:"pedPct",label:"Throttle for a pull",unit:"%",min:30,max:100},
+  {k:"rpmPerMph",label:"RPM per speed in pull gear",rate:true,min:10,max:250}];
 const massLabel=()=>U()==="mi"?"lbs":"kg";
-function dynoShow(f,v){if(v==null)return "";const x=f.mass&&U()==="mi"?v/LB:v;return String(f.mass?Math.round(x*10)/10:+x.toPrecision(6))}
+const GAL=3.785411784,KPH=1.609344;
+// Displayed value for a stored one (and dynoIn back): pounds or kg, US gallons or litres, RPM per MPH or per km/h.
+const dynoK=f=>U()!=="mi"?(f.rate?1/KPH:1):f.mass?1/LB:f.vol?1/GAL:1;
+function dynoUnit(f){return f.mass?massLabel():f.vol?(U()==="mi"?"gal":"L"):f.rate?(U()==="mi"?"RPM/MPH":"RPM/km/h"):f.unit||f.hint}
+function dynoShow(f,v){if(v==null)return "";const x=v*dynoK(f);return String(f.mass?Math.round(x*10)/10:+x.toPrecision(6))}
 // Everything set for one of my vehicles, in fixed units plus pounds, for the dyno add-on or an export.
 function vehDynoSpecs(n){const d={...((S.settings.garage||{})[n]||{}).dyno};const o={...d};
   if(d.curbKg!=null)o.curbLb=d.curbKg/LB;if(d.loadKg!=null)o.loadLb=d.loadKg/LB;return o}
@@ -2225,7 +2238,7 @@ async function openVehicle(spec){
     <div class="panel"><h3>Specs and mods</h3>${mine?`<textarea id="veh-about" rows="7" maxlength="2000" placeholder="Engine, power, suspension, wheels, tune… list what you've done to it.">${esc(about)}</textarea><p class="muted small" style="margin:0">${g.priv?"This vehicle is private, so only you see this.":"Shows on your profile for anyone who opens this vehicle."}</p>`
       :about?`<p class="veh-about">${esc(about)}</p>`:`<p class="muted" style="margin:0">Nothing listed yet.</p>`}</div>
     ${mine?`<details class="panel veh-adv" id="veh-adv"${ADV_OPEN.has(g.key)?" open":""}><summary>Advanced settings</summary><p class="muted small" style="margin:0 0 10px">Optional. Fill these in for this vehicle to get horsepower and torque estimates from your drives later. Leave any you don't know blank. Only you see these.</p>
-      <div class="adv-grid">${DYNO_FIELDS.map(f=>`<label class="field">${f.label} (${f.mass?massLabel():f.unit||f.hint})<input type="text" inputmode="decimal" autocomplete="off" data-dyno="${f.k}" value="${esc(dynoShow(f,(g.dyno||{})[f.k]))}"></label>`).join("")}</div></details>`:""}
+      <div class="adv-grid">${DYNO_FIELDS.map(f=>`<label class="field">${f.label} (${dynoUnit(f)})<input type="text" inputmode="decimal" autocomplete="off" data-dyno="${f.k}" value="${esc(dynoShow(f,(g.dyno||{})[f.k]))}"></label>`).join("")}</div></details>`:""}
     ${drives.length?`<div class="panel"><h3>Recent drives</h3>${vehDriveRows(drives)}</div>`:""}
     ${mine?`<div class="panel"><div class="row" style="gap:8px"><button class="btn" id="veh-priv" type="button" aria-pressed="${!!g.priv}">${g.priv?"🔒 Private":"Visible on profile"}</button><span class="spacer"></span>${S.settings.vehicles.length>1?`<button class="btn ghost" id="veh-rm" type="button">Remove vehicle</button>`:""}</div></div>`:""}
   </div>`;
@@ -2238,8 +2251,8 @@ async function openVehicle(spec){
   sh.querySelectorAll("[data-dyno]").forEach(inp=>inp.onchange=()=>{const f=DYNO_FIELDS.find(x=>x.k===inp.dataset.dyno),gi=vehInfo(name),d=gi.dyno=gi.dyno||{};
     const t=inp.value.trim().replace(",",".");
     if(t===""){if(d[f.k]==null)return;delete d[f.k];if(!Object.keys(d).length)delete gi.dyno;save();toast("Cleared");return}
-    let v=Number(t);if(f.mass&&U()==="mi")v*=LB;
-    if(!isFinite(v)||v<f.min||v>f.max){inp.value=dynoShow(f,d[f.k]);toast(`${f.label} should be between ${dynoShow(f,f.min)} and ${dynoShow(f,f.max)}${f.mass?" "+massLabel():f.unit==="%"?"%":""}`);return}
+    let v=Number(t)/dynoK(f);
+    if(!isFinite(v)||v<f.min||v>f.max){inp.value=dynoShow(f,d[f.k]);toast(`${f.label} should be between ${dynoShow(f,f.min)} and ${dynoShow(f,f.max)}${f.unit==="%"?"%":" "+dynoUnit(f)}`);return}
     d[f.k]=v;save();inp.value=dynoShow(f,v);toast("Saved")});
   $("#veh-about").onchange=e=>{vehInfo(name).about=e.target.value.slice(0,2000);save();toast("Saved")};
   $("#veh-cover").onclick=()=>pickImage(async f=>{await photos.put("veh:"+name,await downscale(f,1600));vehInfo(name).photoAt=Date.now();save();again();toast("Cover photo updated")});
