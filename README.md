@@ -49,6 +49,7 @@ It's a static, installable web app with no build tools.
 | `manifest.webmanifest`, `sw.js`, `icon.svg` | Install metadata, offline cache, app icon. |
 | `icon-256.png` | PNG of the icon for emails. |
 | `supabase/` | Database setup and Burnout's sign-in email template. |
+| `contract/` | The account, garage and dyno-run format shared with the Dyno Logger app and the Virtual Dyno, with sample files each app is checked against. |
 | `privacy.html`, `terms.html`, `support.html` | Privacy Policy, Terms of Use and Support pages (linked from the app and the App Store listing). |
 | `native/` | The iOS app (Capacitor). See `native/README.md` and `native/APP_STORE.md`. |
 | `vendor/fonts/` | The app's fonts (SIL Open Font License, `OFL.txt`), served locally so the app works offline. |

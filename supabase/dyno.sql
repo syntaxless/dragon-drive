@@ -1,7 +1,8 @@
 -- Dyno runs from the Dyno Logger app (the owner's request, 2026-12-01): a run's dyno peaks and curve, posted to your feed
 -- from the logger with "Post to Dragon Drive". They live in the drives table as kind = 'dyno', so kudos, comments,
 -- visibility and reports work on them unchanged. No GPS: pts is always empty, and stats holds
--- {hp, tq, whp, boost, axis, at, car, curve:[[x,hp,tq,whp],...], link, k}. Run once in the Supabase SQL editor
+-- {hp, hpAt, tq, tqAt, whp, boost, axis, pull, pulls, curve:[[x,hp,tq,whp,boost,s],...], link, k}
+-- (contract/dyno-run.sample.json; readers use the first 4 columns of a row and ignore the rest). Run once in the Supabase SQL editor
 -- (after social.sql). Safe to run again.
 alter table public.drives drop constraint if exists drives_kind_check;
 alter table public.drives add constraint drives_kind_check check (kind in ('drive','post','dyno'));

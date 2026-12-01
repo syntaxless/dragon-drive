@@ -1,0 +1,76 @@
+{
+  "about": "One dyno run, version 1. The same rows appear in the share link (#c= on dyno.turboloser.co, as c), in a Dragon Drive post (drives.stats of a kind 'dyno' row, as curve, thinned to 80 rows) and in the logger's share card. A row is [x, hp, tq, whp, boost, s]: x is RPM or MPH (axis), tq and boost may be null, s is the log time in seconds. Readers must accept rows of 4 or more and ignore columns they do not use, so a column can be added at the end later. Powers and torque are crank HP and LB-FT after the chosen correction; boost is PSI gauge.",
+  "post": {
+    "hp": 390.2,
+    "hpAt": 6910,
+    "tq": 360.4,
+    "tqAt": 4310,
+    "whp": 307.1,
+    "boost": 31.4,
+    "axis": "RPM",
+    "pull": 1,
+    "pulls": 2,
+    "k": "4138 ft density altitude, 71 F, 48% humidity, uncorrected",
+    "link": "https://dyno.turboloser.co/#c=example",
+    "curve": [
+      [
+        3000,
+        180.1,
+        315.3,
+        141.7,
+        18.2,
+        0.0
+      ],
+      [
+        4000,
+        270.6,
+        355.2,
+        213.0,
+        28.9,
+        2.1
+      ],
+      [
+        5000,
+        335.0,
+        351.9,
+        263.6,
+        31.2,
+        4.3
+      ],
+      [
+        6000,
+        377.8,
+        330.7,
+        297.4,
+        30.6,
+        6.6
+      ],
+      [
+        6910,
+        390.2,
+        296.6,
+        307.1,
+        29.8,
+        8.9
+      ]
+    ]
+  },
+  "shareLink": {
+    "v": 1,
+    "n": "GolfR_4thGearPull",
+    "u": "RPM",
+    "k": "4138 ft density altitude, uncorrected",
+    "c": "same rows as post.curve"
+  },
+  "postRow": {
+    "id": "dyno-<run folder>",
+    "kind": "dyno",
+    "title": "2016 Golf R dyno run, Dec 1",
+    "vehicle": "2016 Golf R",
+    "source": "Dyno Logger",
+    "visibility": "followers",
+    "pts": [],
+    "photo": false,
+    "stats": "the post object above"
+  }
+}
