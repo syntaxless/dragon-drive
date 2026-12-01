@@ -1,0 +1,71 @@
+# Ecosystem contract
+
+Dragon Drive, the Dyno Logger iPhone app (syntaxless/virtual-dyno-logger) and the Virtual Dyno website
+(syntaxless/virtual-dyno, dyno.turboloser.co) share one account and one garage. Each app works on its own with no
+account; signed in, they read and write the same data. This folder is the one description of that data. The apps are
+written in different languages, so nothing here is shared code: each app has a check that compares itself with these
+files, and a change here that an app doesn't follow fails that app's check.
+
+| File | What it is |
+| --- | --- |
+| `fields.json` | The per-car dyno fields: key, stored unit, allowed range, and the matching field in the dyno and the logger |
+| `garage.sample.json` | `settings.vehicles` and `settings.garage` as stored, with every key a car can have |
+| `dyno-run.sample.json` | One dyno run as posted to Dragon Drive and carried by a share link |
+| `check.mjs` | Dragon Drive's check (CI: `.github/workflows/contract.yml`) |
+
+The logger runs `tools/check_contract.py` and a Core test against these files in its CI; the dyno runs
+`tools/contract.py` (needs a checkout of this repo next to it).
+
+## Account
+
+- One Supabase project (Dragon Drive's). Sign-in is Supabase email code (OTP) or password.
+- **Sign up anywhere.** Dragon Drive, the logger and the dyno all send the code with `create_user: true`, so the first
+  code makes the account. The @handle is Dragon Drive's and is asked for only when you first use its social side
+  (posting, following). The logger asks for one only before posting a run.
+- Each app keeps its own session (Dragon Drive in its page storage, the logger in the Keychain, the dyno in
+  `localStorage` `dyno-account`). Signing out of one does not sign out of the others.
+
+## Garage
+
+The garage lives in the account's snapshot row (`snapshots.data.settings`): `vehicles` (names, in order) and
+`garage[name]`. Dragon Drive writes the whole snapshot; the logger and the dyno write only the garage, with
+`garage_put` (`supabase/garage-sync.sql`), a compare-and-set on `settingsAt` that never touches drives.
+
+A car (`garage[name]`):
+
+| Key | Who sets it | Meaning |
+| --- | --- | --- |
+| `key` | whoever creates the car | A random id that never changes. Public photo paths use it |
+| `priv` | Dragon Drive, default `true` for cars made in the logger or dyno | Hidden from the public profile |
+| `dyno` | all three | The dyno fields in `fields.json`, in its fixed units. A missing key means not set |
+| `pubDyno` | Dragon Drive (Advanced settings) | Show `dyno` on the public vehicle page. Off unless turned on; never for a private car |
+| `photoAt` | Dragon Drive, the logger | When the cover photo was last set (ms). The photo is `photos/<uid>/veh:<name>` in the private bucket |
+| `photos`, `about`, `pubPhoto` | Dragon Drive | Extra photos, description, what is published |
+
+Rules every app follows:
+
+1. **Keep what you don't use.** When saving a car, start from the car as stored and change only your own keys. Never
+   rebuild an entry from scratch, so `pubDyno`, `photos` and any key added later survive.
+2. **Store in the fixed units, convert on screen.** Weights in kg, tank in litres, RPM per MPH, whatever the screen
+   shows. Round only when showing (the logger rounds a kg-to-lb round trip to 0.1 lb so it doesn't look like an edit).
+3. **Stay in range.** A value outside `fields.json`'s range is not stored.
+4. **Dyno numbers are optional.** No app requires them. Sharing them publicly is the owner's per-car choice
+   (`pubDyno`); `public.vehicles.dyno` (`supabase/vehicle-dyno.sql`) holds the shared copy.
+5. **Merge, don't overwrite.** A field changed on one side wins over no change on the other; when both changed it, the
+   later edit wins (the logger's `GarageSync.merge`). The dyno website writes only fields it measured or you typed.
+
+Known gaps (to close next): cars are still matched by name (Dragon Drive exactly, the dyno ignoring case, the logger
+ignoring case and punctuation), so a rename in one app can look like a new car in another. The target is matching by
+`key`, with the name as the fallback for cars that predate it. The logger syncs only the cover photo, not `photos`.
+
+## Dyno run
+
+See `dyno-run.sample.json`. A row of a curve is `[x, hp, tq, whp, boost, s]` everywhere: the share link's `c`, a
+Dragon Drive post's `stats.curve` and the logger's share card. Readers take rows of 4 or more columns and ignore the
+ones they don't use, so a column can be added at the end without breaking anyone. A post carries no GPS (`pts` is
+always empty).
+
+## Changing the contract
+
+Change the file here, then each app in the same round: Dragon Drive's `DYNO_FIELDS`, the logger's `VehicleProfile`
+and `GarageSync`, the dyno's `FIELDS` and `CARMAP`. Each app's check says what is out of step.

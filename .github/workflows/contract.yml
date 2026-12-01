@@ -1,0 +1,15 @@
+name: Contract
+# Checks app.html against the ecosystem contract (contract/), the files the Dyno Logger and the Virtual Dyno are checked
+# against too. Linux only and seconds long.
+on:
+  push:
+    branches: [main]
+    paths: ['app.html', 'contract/**', '.github/workflows/contract.yml']
+  pull_request:
+    paths: ['app.html', 'contract/**', '.github/workflows/contract.yml']
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: node contract/check.mjs

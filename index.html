@@ -772,11 +772,13 @@ const Social=(()=>{
           if(ph.pub)extra.push(CLOUD.url+"/storage/v1/object/public/"+pp+"?v="+ph.at)}
         for(const k of info.dropped||[])await Sync.api("/storage/v1/object/avatars",{method:"DELETE",headers:{"Content-Type":"application/json"},body:JSON.stringify({prefixes:[`${u.uid}/veh-${info.key}-${k}.jpg`]})}).catch(()=>{});
         delete info.dropped;
-        rows.push({user_id:u.uid,name:n,photo_url:url,pos:pos++,about:(info.about||"").slice(0,2000),photos:extra})}
+        rows.push({user_id:u.uid,name:n,photo_url:url,pos:pos++,about:(info.about||"").slice(0,2000),photos:extra,dyno:pubDynoOf(info)})}
       S.settings.garage=G;
       await J("/rest/v1/vehicles?user_id=eq."+u.uid,{method:"DELETE"});
-      // vehicle pages need vehicle-pages.sql; until it's run, publish the basics
-      if(rows.length)await J("/rest/v1/vehicles",{method:"POST",headers:{Prefer:"return=minimal"},body:JSON.stringify(rows)}).catch(e=>{if(e.code==="PGRST204"||/column/i.test(e.message))return J("/rest/v1/vehicles",{method:"POST",headers:{Prefer:"return=minimal"},body:JSON.stringify(rows.map(({about,photos,...r})=>r))});throw e});
+      // vehicle pages need vehicle-pages.sql and shared dyno numbers vehicle-dyno.sql; until they're run, publish what the table takes
+      const post=b=>J("/rest/v1/vehicles",{method:"POST",headers:{Prefer:"return=minimal"},body:JSON.stringify(b)});
+      const missing=e=>e.code==="PGRST204"||/column/i.test(e.message||"");
+      if(rows.length)await post(rows).catch(e=>{if(!missing(e))throw e;return post(rows.map(({dyno,...r})=>r)).catch(e2=>{if(!missing(e2))throw e2;return post(rows.map(({about,photos,dyno,...r})=>r))})});
       S.pubGarage=JSON.stringify(S.settings.vehicles.map(n=>[n,G[n]||{}]));changed=true}
     for(const d of S.drives.filter(isReal)){
       const want=(d.vis||S.settings.defaultVis||"followers")!=="private",was=S.pub[d.id];
@@ -1150,6 +1152,15 @@ const GAL=3.785411784,KPH=1.609344;
 const dynoK=f=>U()!=="mi"?(f.rate?1/KPH:1):f.mass?1/LB:f.vol?1/GAL:1;
 function dynoUnit(f){return f.mass?massLabel():f.vol?(U()==="mi"?"gal":"L"):f.rate?(U()==="mi"?"RPM/MPH":"RPM/km/h"):f.unit||f.hint}
 function dynoShow(f,v){if(v==null)return "";const x=v*dynoK(f);return String(f.mass?Math.round(x*10)/10:+x.toPrecision(6))}
+// What a vehicle shares when its owner turned on "Share these numbers" (g.pubDyno) and the vehicle isn't private:
+// only the known fields, in Dragon Drive's fixed units, or null. Off by default (the owner's choice, 2026-12-01).
+function pubDynoOf(g){if(!g||!g.pubDyno||g.priv||!g.dyno)return null;const o={};
+  for(const f of DYNO_FIELDS){const v=Number(g.dyno[f.k]);if(g.dyno[f.k]!=null&&isFinite(v)&&v>=f.min&&v<=f.max)o[f.k]=v}
+  return Object.keys(o).length?o:null}
+// Someone else's shared numbers, read-only, in the viewer's units.
+function dynoSpecsPanel(d){if(!d||typeof d!=="object")return"";
+  const rows=DYNO_FIELDS.filter(f=>d[f.k]!=null&&isFinite(Number(d[f.k]))).map(f=>statBlock(f.label,dynoShow(f,Number(d[f.k])),f.mass||f.vol||f.rate||f.unit?dynoUnit(f):"")).join("");
+  return rows?`<h3 style="margin:0">Dyno specs</h3><div class="detail-stats">${rows}</div>`:""}
 // Everything set for one of my vehicles, in fixed units plus pounds, for the dyno add-on or an export.
 function vehDynoSpecs(n){const d={...((S.settings.garage||{})[n]||{}).dyno};const o={...d};
   if(d.curbKg!=null)o.curbLb=d.curbKg/LB;if(d.loadKg!=null)o.loadLb=d.loadKg/LB;return o}
@@ -2262,8 +2273,10 @@ async function openVehicle(spec){
     <div class="detail-stats">${statBlock("Drives",st.n)}${statBlock("Distance",fDist(st.dist).toFixed(fDist(st.dist)<10?1:0),dLabel())}${statBlock("Top speed",Math.round(fSpeed(st.top)),sLabel())}</div>
     <div class="panel"><h3>Specs and mods</h3>${mine?`<textarea id="veh-about" rows="7" maxlength="2000" placeholder="Engine, power, suspension, wheels, tune… list what you've done to it.">${esc(about)}</textarea><p class="muted small" style="margin:0">${g.priv?"This vehicle is private, so only you see this.":"Shows on your profile for anyone who opens this vehicle."}</p>`
       :about?`<p class="veh-about">${esc(about)}</p>`:`<p class="muted" style="margin:0">Nothing listed yet.</p>`}</div>
-    ${mine?`<details class="panel veh-adv" id="veh-adv"${ADV_OPEN.has(g.key)?" open":""}><summary>Advanced settings</summary><p class="muted small" style="margin:0 0 10px">Optional. Fill these in for this vehicle to get horsepower and torque estimates from your drives later. Leave any you don't know blank. Only you see these.</p>
-      <div class="adv-grid">${DYNO_FIELDS.map(f=>`<label class="field">${f.label} (${dynoUnit(f)})<input type="text" inputmode="decimal" autocomplete="off" data-dyno="${f.k}" value="${esc(dynoShow(f,(g.dyno||{})[f.k]))}"></label>`).join("")}</div></details>`:""}
+    ${mine?`<details class="panel veh-adv" id="veh-adv"${ADV_OPEN.has(g.key)?" open":""}><summary>Advanced settings</summary><p class="muted small" style="margin:0 0 10px">Optional. Fill these in for this vehicle to get horsepower and torque estimates from your drives later. Leave any you don't know blank. ${g.pubDyno&&!g.priv?"They show on this vehicle's page for anyone who opens it.":"Only you see these."}</p>
+      <div class="adv-grid">${DYNO_FIELDS.map(f=>`<label class="field">${f.label} (${dynoUnit(f)})<input type="text" inputmode="decimal" autocomplete="off" data-dyno="${f.k}" value="${esc(dynoShow(f,(g.dyno||{})[f.k]))}"></label>`).join("")}</div>
+      <div class="row" style="gap:8px;margin-top:10px"><button class="btn" id="veh-pubdyno" type="button" aria-pressed="${!!g.pubDyno}" ${g.priv?"disabled":""}>${g.pubDyno?"Shown on vehicle page":"Only you see these"}</button><span class="muted small">${g.priv?"This vehicle is private.":"Share these numbers on this vehicle's page"}</span></div></details>`:""}
+    ${!mine&&spec.row.dyno?dynoSpecsPanel(spec.row.dyno):""}
     ${drives.length?`<div class="panel"><h3>Recent drives</h3>${vehDriveRows(drives)}</div>`:""}
     ${mine?`<div class="panel"><div class="row" style="gap:8px"><button class="btn" id="veh-priv" type="button" aria-pressed="${!!g.priv}">${g.priv?"🔒 Private":"Visible on profile"}</button><span class="spacer"></span>${S.settings.vehicles.length>1?`<button class="btn ghost" id="veh-rm" type="button">Remove vehicle</button>`:""}</div></div>`:""}
   </div>`;
@@ -2279,6 +2292,7 @@ async function openVehicle(spec){
     let v=Number(t)/dynoK(f);
     if(!isFinite(v)||v<f.min||v>f.max){inp.value=dynoShow(f,d[f.k]);toast(`${f.label} should be between ${dynoShow(f,f.min)} and ${dynoShow(f,f.max)}${f.unit==="%"?"%":" "+dynoUnit(f)}`);return}
     d[f.k]=v;save();inp.value=dynoShow(f,v);toast("Saved")});
+  $("#veh-pubdyno").onclick=()=>{const gi=vehInfo(name);if(gi.priv)return;gi.pubDyno=!gi.pubDyno;if(!gi.pubDyno)delete gi.pubDyno;save();again();toast(gi.pubDyno?"These numbers show on the vehicle page":"Only you see these numbers now")};
   $("#veh-about").onchange=e=>{vehInfo(name).about=e.target.value.slice(0,2000);save();toast("Saved")};
   $("#veh-cover").onclick=()=>pickImage(async f=>{await photos.put("veh:"+name,await downscale(f,1600));vehInfo(name).photoAt=Date.now();save();again();toast("Cover photo updated")});
   const more=$("#veh-more");if(more)more.onclick=()=>pickImages(async files=>{const gi=vehInfo(name);gi.photos=gi.photos||[];let n=0;
@@ -2317,8 +2331,10 @@ async function downscale(file,max){
     c.getContext("2d").drawImage(im,0,0,c.width,c.height);return await new Promise((res,rej)=>c.toBlob(b=>b?res(b):rej(new Error("encode")),"image/jpeg",0.86));
   }finally{URL.revokeObjectURL(url)}
 }
+// Speed (m/s) goes in each point's <extensions><speed>, which the Virtual Dyno and Video Overlay read, so a drive put
+// through the dyno uses the device's own speed (Doppler) instead of speed worked out from positions.
 function exportGpx(d){
-  const pts=d.pts.map(p=>`<trkpt lat="${p[0]}" lon="${p[1]}">${p[4]!=null?`<ele>${p[4]}</ele>`:""}<time>${new Date(p[2]).toISOString()}</time></trkpt>`).join("");
+  const pts=d.pts.map(p=>`<trkpt lat="${p[0]}" lon="${p[1]}">${p[4]!=null?`<ele>${p[4]}</ele>`:""}<time>${new Date(p[2]).toISOString()}</time>${p[3]!=null&&isFinite(p[3])?`<extensions><speed>${p[3]}</speed></extensions>`:""}</trkpt>`).join("");
   const xml=`<?xml version="1.0" encoding="UTF-8"?><gpx version="1.1" creator="Dragon Drive" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>${esc(d.title)}</name><trkseg>${pts}</trkseg></trk></gpx>`;
   saveFile(new Blob([xml],{type:"application/gpx+xml"}),d.title.replace(/[^\w]+/g,"-")+".gpx");
 }
