@@ -504,12 +504,26 @@ function analyze(pts,full){
   return {dist,dur,moving,avg:moving?dist/moving:0,max,up,down,altMin:isFinite(altMin)?altMin:null,altMax:isFinite(altMax)?altMax:null,
     gAcc,gBrk,gLat,gTot,gSensor:sensor,hz,runs:full===false?{}:timedRuns(pts)};
 }
-// Keep full-rate data for the stats, but store a lighter copy for maps and charts.
+// Keep full-rate data for the stats, but store a lighter copy for maps and charts: a point every 8 m or 3 s, and wherever the
+// car stops or moves off. Around hard accelerations (speed rising 1.5 m/s per second or more over 2 s, so a full-throttle pull
+// or a launch) it keeps up to 10 points a second from 2 s before to 2 s after, so the Virtual Dyno ("Open in Virtual Dyno")
+// gets the detail it needs (the owner's request 2026-12-02). TurboloserKit's DriveStats.thin does the same for Dyno Logger
+// runs; contract/check.mjs checks both against drive-stats.sample.json. Drives saved before this keep their lighter copy.
+const THIN={rise:1.5,span:2000,pad:2000,gap:100};
+function hardWindows(pts){const n=pts.length,win=[];let j=0;
+  for(let i=0;i<n;i++){if(j<i)j=i;while(j<n-1&&pts[j][2]-pts[i][2]<THIN.span)j++;
+    const dt=pts[j][2]-pts[i][2];
+    if(dt>=THIN.span&&(pts[j][3]-pts[i][3])/(dt/1000)>=THIN.rise){const a=pts[i][2]-THIN.pad,b=pts[j][2]+THIN.pad,l=win[win.length-1];
+      if(l&&a<=l[1])l[1]=Math.max(l[1],b);else win.push([a,b])}}
+  return win}
 function thin(pts){
   if(pts.length<3)return pts.map(compact);
+  const win=hardWindows(pts);let w=0;
   const out=[pts[0]];
   for(let i=1;i<pts.length-1;i++){const l=out[out.length-1],p=pts[i];
-    if(hav(l,p)>=8||p[2]-l[2]>=3000||(l[3]<=0.5)!==(p[3]<=0.5))out.push(p)}
+    while(w<win.length&&win[w][1]<p[2])w++;
+    const hard=w<win.length&&win[w][0]<=p[2];
+    if((hard&&p[2]-l[2]>=THIN.gap)||hav(l,p)>=8||p[2]-l[2]>=3000||(l[3]<=0.5)!==(p[3]<=0.5))out.push(p)}
   out.push(pts[pts.length-1]);return out.map(compact);
 }
 function compact(p){return[+p[0].toFixed(6),+p[1].toFixed(6),Math.round(p[2]),+p[3].toFixed(2),p[4]==null?null:+p[4].toFixed(1),p[5]==null?null:+p[5].toFixed(2),p[6]==null?null:+p[6].toFixed(2),p[7]==null?null:+p[7].toFixed(2)]}
