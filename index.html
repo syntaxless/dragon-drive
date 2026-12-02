@@ -1278,6 +1278,15 @@ async function fillAdminStats(){const el=$("#adm-stats");if(!el)return;let x;
   ${statBlock("Shared drives",n(x.shared))}${statBlock("Follows",n(x.follows))}${statBlock("Kudos",n(x.kudos))}
   ${statBlock("Comments",n(x.comments))}${statBlock("Vehicles",n(x.vehicles))}${statBlock("Planned routes",n(x.routes))}</div>`}
 function linkify(t){return esc(t).replace(/https?:\/\/[^\s<]+[^\s<.,!?)]/g,u=>`<a href="${u}" target="_blank" rel="noopener">${u}</a>`)}
+// Horsepower from a drive, only when asked (the owner's request 2026-12-02): the Virtual Dyno is the engine, so this opens the
+// drive there instead of working power out here. The link carries the drive's points and its car's dyno values (Advanced
+// settings) after the #, deflated, so nothing reaches a server: https://dyno.turboloser.co/#d=... (virtual-dyno openDrive()).
+// The dyno finds every pull in it. Drives keep a point every 8 m or 3 s, so the numbers are rougher than from a full log.
+async function dynoDriveLink(d){if(typeof CompressionStream==="undefined")return "";
+  const pts=(d.pts||[]).map(p=>[p[0],p[1],p[2],p[3],p[4]]),car=((S.settings.garage||{})[d.vehicle]||{}).dyno||{};
+  const st=new Blob([JSON.stringify({v:1,n:d.title||"Drive",car,pts})]).stream().pipeThrough(new CompressionStream("deflate-raw"));
+  const u=new Uint8Array(await new Response(st).arrayBuffer());let b="";for(const c of u)b+=String.fromCharCode(c);
+  return "https://dyno.turboloser.co/#d="+btoa(b).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"")}
 // A dyno run posted from the Dyno Logger app: peaks, the curve, and a link that opens the chart in the Virtual Dyno.
 const DYNO_LINK=/^https:\/\/dyno\.turboloser\.co\/#c=[\w-]+$/;
 function dynoNum(v,dec){const n=Number(v);return isFinite(n)?n.toFixed(dec||0):"–"}
@@ -2168,7 +2177,7 @@ function openDrive(id,fresh){
       <div class="stack">${commentsHtml(d)}</div>
       <form class="row" id="c-form"><input type="text" id="c-in" placeholder="Add a comment" style="flex:1;min-width:0" maxlength="280"><button class="btn" type="submit">Post</button></form>
     </div>
-    ${d.remote?"":`<div class="row">${!window.claude?`<button class="btn" id="gpx" type="button">Export GPX</button>`:""}<span class="spacer"></span><button class="btn danger" id="del" type="button">Delete drive</button></div>`}
+    ${d.remote?"":`<div class="row">${!window.claude?`<button class="btn" id="gpx" type="button">Export GPX</button>`:""}${(d.pts||[]).length>=10?`<a class="btn" id="to-dyno" target="_blank" rel="noopener" hidden>Open in Virtual Dyno</a>`:""}<span class="spacer"></span><button class="btn danger" id="del" type="button">Delete drive</button></div>`}
     <div id="del-confirm" hidden class="notice row"><span style="flex:1">Delete “${esc(d.title)}” for good?</span><button class="btn ghost" id="del-no" type="button">Keep</button><button class="btn danger" id="del-yes" type="button">Delete</button></div>
   </div>`;
   sh.hidden=false;sh.scrollTop=0;document.body.style.overflow="hidden";
@@ -2192,6 +2201,7 @@ function openDrive(id,fresh){
     $("#add-photo").onclick=()=>pickPhoto(d);
     const rm=$("#rm-photo");if(rm)rm.onclick=async()=>{await photos.del(d.id);d.photo=false;save();openDrive(d.id);toast("Photo removed")}}
   const g=$("#gpx");if(g)g.onclick=()=>exportGpx(d);
+  const td=$("#to-dyno");if(td)dynoDriveLink(d).then(u=>{if(u){td.href=u;td.hidden=false}}).catch(()=>{});
   if(!$("#del"))return;
   $("#del").onclick=()=>{$("#del-confirm").hidden=false};$("#del-no").onclick=()=>{$("#del-confirm").hidden=true};
   $("#del-yes").onclick=()=>{if(d.video)delDriveVideo(d.video);S.drives=S.drives.filter(x=>x.id!==d.id);(S.deleted=S.deleted||[]).push(d.id);photos.del(d.id);save();closeSheet();toast("Drive deleted")};
