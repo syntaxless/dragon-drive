@@ -59,7 +59,7 @@ Phone GPS drives are owned by native code, `App/DriveRecorder.swift` (in the app
 
 ## Build on the Mac
 
-Needs Xcode 16 or later and Node 20 or later.
+Needs Xcode 16 or later and Node 22 or later (Capacitor 8's CLI refuses older).
 
 ```sh
 cd native
