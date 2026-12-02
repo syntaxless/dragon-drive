@@ -62,6 +62,11 @@ Rules every app follows:
 
 Known gap: the logger syncs only the cover photo, not `photos`.
 
+Tire size is stored as the sidewall's three numbers (`tireWidthMm`, `tireAspectPct`, `wheelIn`) with the pull gear's
+`gearRatio` and `finalDrive`. The dyno works out RPM per MPH from them only for a run with no RPM; a measured or typed
+`rpmPerMph` always wins. `tankL` is the tank's size; the fuel level is per run (OBD-II PID 0x2F or typed) and is not
+stored with the car.
+
 ## Dyno run
 
 See `dyno-run.sample.json`. A row of a curve is `[x, hp, tq, whp, boost, s]` everywhere: the share link's `c`, a

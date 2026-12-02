@@ -8,9 +8,14 @@
     {"key": "areaM2",    "label": "Frontal area",               "unit": "m2",          "min": 0.2,   "max": 20,    "dyno": "area",  "dynoUnit": "m2",       "logger": "frontalAreaM2",         "loggerUnit": "m2"},
     {"key": "crr",       "label": "Rolling resistance",         "unit": "",            "min": 0.001, "max": 0.1,   "dyno": "crr",   "dynoUnit": "",         "logger": "rollingResistance",     "loggerUnit": ""},
     {"key": "lossPct",   "label": "Drivetrain loss",            "unit": "%",           "min": 0,     "max": 60,    "dyno": "loss",  "dynoUnit": "%",        "logger": "drivetrainLossPercent", "loggerUnit": "%"},
-    {"key": "tankL",     "label": "Fuel tank",                  "unit": "L",           "min": 4,     "max": 230,   "dyno": null,    "dynoUnit": null,       "logger": "tankGallons",           "loggerUnit": "gal"},
+    {"key": "tankL",     "label": "Fuel tank",                  "unit": "L",           "min": 4,     "max": 230,   "dyno": "tank",  "dynoUnit": "gal",      "logger": "tankGallons",           "loggerUnit": "gal"},
     {"key": "pedPct",    "label": "Throttle for a pull",        "unit": "%",           "min": 30,    "max": 100,   "dyno": "ped",   "dynoUnit": "%",        "logger": "throttlePercent",       "loggerUnit": "%"},
-    {"key": "rpmPerMph", "label": "RPM per speed in pull gear", "unit": "RPM per MPH", "min": 10,    "max": 250,   "dyno": "rpmpm", "dynoUnit": "RPM per MPH", "logger": "rpmPerMPH",         "loggerUnit": "RPM per MPH"}
+    {"key": "rpmPerMph", "label": "RPM per speed in pull gear", "unit": "RPM per MPH", "min": 10,    "max": 250,   "dyno": "rpmpm", "dynoUnit": "RPM per MPH", "logger": "rpmPerMPH",         "loggerUnit": "RPM per MPH"},
+    {"key": "tireWidthMm",   "label": "Tire width",         "unit": "mm",          "min": 100,   "max": 450,   "dyno": "tirew", "dynoUnit": "mm",       "logger": "tireWidthMm",           "loggerUnit": "mm"},
+    {"key": "tireAspectPct", "label": "Tire aspect ratio",  "unit": "%",           "min": 20,    "max": 100,   "dyno": "tirea", "dynoUnit": "%",        "logger": "tireAspectPercent",     "loggerUnit": "%"},
+    {"key": "wheelIn",       "label": "Wheel diameter",     "unit": "in",          "min": 10,    "max": 30,    "dyno": "wheel", "dynoUnit": "in",       "logger": "wheelInches",           "loggerUnit": "in"},
+    {"key": "gearRatio",     "label": "Pull gear ratio",    "unit": "",            "min": 0.3,   "max": 7,     "dyno": "gear",  "dynoUnit": "",         "logger": "gearRatio",             "loggerUnit": ""},
+    {"key": "finalDrive",    "label": "Final drive ratio",  "unit": "",            "min": 1.5,   "max": 8,     "dyno": "final", "dynoUnit": "",         "logger": "finalDrive",            "loggerUnit": ""}
   ],
   "conversions": {"kgPerLb": 0.45359237, "litresPerUSGallon": 3.785411784, "kmPerMile": 1.609344}
 }

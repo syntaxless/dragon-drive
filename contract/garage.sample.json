@@ -11,7 +11,7 @@
       "pubPhoto": 1764620000000,
       "about": "IS38 hybrid, E85, stage 2+",
       "photos": [{"k": "p1a2b3", "at": 1764621000000, "pub": 1764621000000}],
-      "dyno": {"curbKg": 1530, "loadKg": 90.7, "cd": 0.32, "areaM2": 2.2, "crr": 0.012, "lossPct": 15, "tankL": 55, "pedPct": 90, "rpmPerMph": 67}
+      "dyno": {"curbKg": 1530, "loadKg": 90.7, "cd": 0.32, "areaM2": 2.2, "crr": 0.012, "lossPct": 15, "tankL": 55, "pedPct": 90, "rpmPerMph": 67, "tireWidthMm": 235, "tireAspectPct": 35, "wheelIn": 19, "gearRatio": 1.03, "finalDrive": 3.45}
     },
     "Track Miata": {
       "key": "q7w2e9r4t1yb",

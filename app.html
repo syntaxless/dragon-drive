@@ -1120,7 +1120,14 @@ const DYNO_FIELDS=[
   // pull, and engine RPM per MPH in the pull gear (shown per km/h in metric).
   {k:"tankL",label:"Fuel tank",vol:true,min:4,max:230},
   {k:"pedPct",label:"Throttle for a pull",unit:"%",min:30,max:100},
-  {k:"rpmPerMph",label:"RPM per speed in pull gear",rate:true,min:10,max:250}];
+  {k:"rpmPerMph",label:"RPM per speed in pull gear",rate:true,min:10,max:250},
+  // Tire size and gearing: the dyno works out RPM per speed from them only for a run with no RPM (GPS only); a measured or typed
+  // RPM per speed always wins. Tire size is stored as the sidewall's three numbers (245/40R18: 245, 40, 18).
+  {k:"tireWidthMm",label:"Tire width",unit:"mm",min:100,max:450},
+  {k:"tireAspectPct",label:"Tire aspect ratio",unit:"%",min:20,max:100},
+  {k:"wheelIn",label:"Wheel diameter",unit:"in",min:10,max:30},
+  {k:"gearRatio",label:"Pull gear ratio",min:0.3,max:7},
+  {k:"finalDrive",label:"Final drive ratio",min:1.5,max:8}];
 const massLabel=()=>U()==="mi"?"lbs":"kg";
 const GAL=3.785411784,KPH=1.609344;
 // Displayed value for a stored one (and dynoIn back): pounds or kg, US gallons or litres, RPM per MPH or per km/h.
@@ -2184,7 +2191,7 @@ async function openVehicle(spec){
     <div class="panel"><h3>Specs and mods</h3>${mine?`<textarea id="veh-about" rows="7" maxlength="2000" placeholder="Engine, power, suspension, wheels, tune… list what you've done to it.">${esc(about)}</textarea><p class="muted small" style="margin:0">${g.priv?"This vehicle is private, so only you see this.":"Shows on your profile for anyone who opens this vehicle."}</p>`
       :about?`<p class="veh-about">${esc(about)}</p>`:`<p class="muted" style="margin:0">Nothing listed yet.</p>`}</div>
     ${mine?`<details class="panel veh-adv" id="veh-adv"${ADV_OPEN.has(g.key)?" open":""}><summary>Advanced settings</summary><p class="muted small" style="margin:0 0 10px">Optional. Fill these in for this vehicle to get horsepower and torque estimates from your drives later. Leave any you don't know blank. ${g.pubDyno&&!g.priv?"They show on this vehicle's page for anyone who opens it.":"Only you see these."}</p>
-      <div class="adv-grid">${DYNO_FIELDS.map(f=>`<label class="field">${f.label} (${dynoUnit(f)})<input type="text" inputmode="decimal" autocomplete="off" data-dyno="${f.k}" value="${esc(dynoShow(f,(g.dyno||{})[f.k]))}"></label>`).join("")}</div>
+      <div class="adv-grid">${DYNO_FIELDS.map(f=>`<label class="field">${f.label}${dynoUnit(f)?` (${dynoUnit(f)})`:""}<input type="text" inputmode="decimal" autocomplete="off" data-dyno="${f.k}" value="${esc(dynoShow(f,(g.dyno||{})[f.k]))}"></label>`).join("")}</div>
       <div class="row" style="gap:8px;margin-top:10px"><button class="btn" id="veh-pubdyno" type="button" aria-pressed="${!!g.pubDyno}" ${g.priv?"disabled":""}>${g.pubDyno?"Shown on vehicle page":"Only you see these"}</button><span class="muted small">${g.priv?"This vehicle is private.":"Share these numbers on this vehicle's page"}</span></div></details>`:""}
     ${!mine&&spec.row.dyno?dynoSpecsPanel(spec.row.dyno):""}
     ${drives.length?`<div class="panel"><h3>Recent drives</h3>${vehDriveRows(drives)}</div>`:""}
@@ -2200,7 +2207,7 @@ async function openVehicle(spec){
     const t=inp.value.trim().replace(",",".");
     if(t===""){if(d[f.k]==null)return;delete d[f.k];if(!Object.keys(d).length)delete gi.dyno;save();toast("Cleared");return}
     let v=Number(t)/dynoK(f);
-    if(!isFinite(v)||v<f.min||v>f.max){inp.value=dynoShow(f,d[f.k]);toast(`${f.label} should be between ${dynoShow(f,f.min)} and ${dynoShow(f,f.max)}${f.unit==="%"?"%":" "+dynoUnit(f)}`);return}
+    if(!isFinite(v)||v<f.min||v>f.max){inp.value=dynoShow(f,d[f.k]);toast(`${f.label} should be between ${dynoShow(f,f.min)} and ${dynoShow(f,f.max)}${f.unit==="%"?"%":dynoUnit(f)?" "+dynoUnit(f):""}`);return}
     d[f.k]=v;save();inp.value=dynoShow(f,v);toast("Saved")});
   $("#veh-pubdyno").onclick=()=>{const gi=vehInfo(name);if(gi.priv)return;gi.pubDyno=!gi.pubDyno;if(!gi.pubDyno)delete gi.pubDyno;save();again();toast(gi.pubDyno?"These numbers show on the vehicle page":"Only you see these numbers now")};
   $("#veh-about").onchange=e=>{vehInfo(name).about=e.target.value.slice(0,2000);save();toast("Saved")};
