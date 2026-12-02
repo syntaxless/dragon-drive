@@ -13,6 +13,8 @@ The iOS app is [Capacitor](https://capacitorjs.com) 8 around the same web app th
 
 ## Siri, CarPlay and a locked phone
 
+The device code (Bluetooth central with state restoration, the RaceBox link, the GoPros), the locked-start rules and the Live Activity rules come from [TurboloserKit](https://github.com/syntaxless/turboloser-kit), a Swift package the app target adds by URL (branch `main`), shared with the Dyno Logger so both apps behave the same with the phone locked. `RaceBoxLink.swift`, `GoPros.swift` and `LiveDrive` keep the interface the page, the recorder and the car screen use and hand the work to the kit (since build 15). The `iOS` workflow builds the app for the simulator whenever `native/` changes.
+
 Phone GPS drives are owned by native code, `App/DriveRecorder.swift` (in the app target, next to `DriveIntents.swift`), so Siri and the car screen can start and finish a drive without the web app running, with the phone locked. Its plugin, `DriveRecorder`, is registered on the bridge by `DDBridgeViewController` (`SceneDelegate.swift`) rather than through a plugin package, because the Siri intents need to call the recorder directly. `AppDelegate` boots it on every launch.
 
 - Siri's short name for the app is "Dragon" (`INAlternativeAppNames` in `Info.plist`), so every phrase works with "Dragon" too. The finish phrase to teach is "Dragon, I'm done": a phrase with "drive" in it, said while driving, Siri may send to Apple Maps.

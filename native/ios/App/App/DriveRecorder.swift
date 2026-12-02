@@ -1,6 +1,7 @@
 import Foundation
 import UIKit
 import CoreLocation
+import TurboloserKit
 import CoreMotion
 import Capacitor
 
@@ -261,10 +262,9 @@ final class DriveRecorder: NSObject, CLLocationManagerDelegate {
     var appActive: Bool { UIApplication.shared.applicationState == .active }
 
     // Can location be started from where we are now: on screen with any permission, or anywhere with Always.
+    // TurboloserKit's rule, the same as Dyno Logger's.
     func canStartHere() -> Bool {
-        let a = authStatus
-        if a == .authorizedAlways { return true }
-        return appActive && (a == .authorizedWhenInUse || a == .notDetermined)
+        LocationAccess(authStatus).canStart(appActive: appActive)
     }
 
     // source: what to record from; nil is the page's choice (config). "phone" or "racebox"; anything else is the page's.
@@ -339,11 +339,11 @@ final class DriveRecorder: NSObject, CLLocationManagerDelegate {
     private func startRaceBox(origin: String) -> StartResult {
         let link = RaceBoxLink.shared
         link.setUp()
-        guard link.remembered != nil, link.authorized else { return .needsDevice }
-        switch link.power {
-        case .off: return .bluetoothOff
-        case .unauthorized, .unsupported: return .needsDevice
-        default: break
+        // TurboloserKit's locked-start rule, the same as Dyno Logger's: connected once in the app, Bluetooth allowed and on.
+        switch link.startCheck {
+        case .needsDevice: return .needsDevice
+        case .bluetoothOff: return .bluetoothOff
+        case .ok: break
         }
         beginDrive(origin: origin, source: "racebox", device: link.name)
         link.driveHold = true

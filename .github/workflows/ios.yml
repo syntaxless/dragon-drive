@@ -1,0 +1,28 @@
+name: iOS
+# Builds the iPhone app (unsigned, for the simulator) so a change to native/ or the shared TurboloserKit package is
+# compiled before it merges. macOS runners cost about ten times Linux, so this runs only when native/ changes.
+on:
+  push:
+    branches: [main]
+    paths: ['native/**', '.github/workflows/ios.yml']
+  pull_request:
+    paths: ['native/**', '.github/workflows/ios.yml']
+  workflow_dispatch:
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Web files and Capacitor plugins
+        working-directory: native
+        run: npm ci && npm run sync
+      - name: Build app (simulator, unsigned)
+        run: >
+          xcodebuild -project native/ios/App/App.xcodeproj -scheme App
+          -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
