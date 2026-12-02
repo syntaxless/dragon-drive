@@ -41,7 +41,7 @@ if (!run.curve.every(r => Array.isArray(r) && r.length >= 4 && r.length <= 6)) e
 // copy of analyze() below, and sends them with a run it adds to Dragon Drive. Both are checked against this one sample.
 {
   const a = app.indexOf("const R=6371000"), b = app.indexOf("/* ================= formatting");
-  const lib = a < 0 || b < a ? null : Function(app.slice(a, b) + ";return{analyze}")();
+  const lib = a < 0 || b < a ? null : Function(app.slice(a, b) + ";return{analyze,thin}")();
   const s = JSON.parse(read("drive-stats.sample.json"));
   if (!lib) errors.push("app.html: analyze() not found between its geo and formatting sections");
   else {
@@ -51,9 +51,11 @@ if (!run.curve.every(r => Array.isArray(r) && r.length >= 4 && r.length <= 6)) e
       else if (!close(x, y)) errors.push(`drive-stats.sample.json: analyze()${at} is ${x}, the sample says ${y}`);
     };
     walk(got, s.stats, "");
+    const kept = lib.thin(s.pts).map(p => p[2]);
+    if (JSON.stringify(kept) !== JSON.stringify(s.thinT)) errors.push(`drive-stats.sample.json: thin() keeps ${kept.length} points, the sample ${s.thinT.length}`);
   }
 }
 
 for (const e of errors) console.log("::error::" + e);
-if (!errors.length) console.log(`Contract OK: ${fields.length} dyno fields match app.html; samples are well formed; analyze() matches drive-stats.sample.json.`);
+if (!errors.length) console.log(`Contract OK: ${fields.length} dyno fields match app.html; samples are well formed; analyze() and thin() match drive-stats.sample.json.`);
 process.exit(errors.length ? 1 : 0);

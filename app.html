@@ -504,12 +504,26 @@ function analyze(pts,full){
   return {dist,dur,moving,avg:moving?dist/moving:0,max,up,down,altMin:isFinite(altMin)?altMin:null,altMax:isFinite(altMax)?altMax:null,
     gAcc,gBrk,gLat,gTot,gSensor:sensor,hz,runs:full===false?{}:timedRuns(pts)};
 }
-// Keep full-rate data for the stats, but store a lighter copy for maps and charts.
+// Keep full-rate data for the stats, but store a lighter copy for maps and charts: a point every 8 m or 3 s, and wherever the
+// car stops or moves off. Around hard accelerations (speed rising 1.5 m/s per second or more over 2 s, so a full-throttle pull
+// or a launch) it keeps up to 10 points a second from 2 s before to 2 s after, so the Virtual Dyno ("Open in Virtual Dyno")
+// gets the detail it needs (the owner's request 2026-12-02). TurboloserKit's DriveStats.thin does the same for Dyno Logger
+// runs; contract/check.mjs checks both against drive-stats.sample.json. Drives saved before this keep their lighter copy.
+const THIN={rise:1.5,span:2000,pad:2000,gap:100};
+function hardWindows(pts){const n=pts.length,win=[];let j=0;
+  for(let i=0;i<n;i++){if(j<i)j=i;while(j<n-1&&pts[j][2]-pts[i][2]<THIN.span)j++;
+    const dt=pts[j][2]-pts[i][2];
+    if(dt>=THIN.span&&(pts[j][3]-pts[i][3])/(dt/1000)>=THIN.rise){const a=pts[i][2]-THIN.pad,b=pts[j][2]+THIN.pad,l=win[win.length-1];
+      if(l&&a<=l[1])l[1]=Math.max(l[1],b);else win.push([a,b])}}
+  return win}
 function thin(pts){
   if(pts.length<3)return pts.map(compact);
+  const win=hardWindows(pts);let w=0;
   const out=[pts[0]];
   for(let i=1;i<pts.length-1;i++){const l=out[out.length-1],p=pts[i];
-    if(hav(l,p)>=8||p[2]-l[2]>=3000||(l[3]<=0.5)!==(p[3]<=0.5))out.push(p)}
+    while(w<win.length&&win[w][1]<p[2])w++;
+    const hard=w<win.length&&win[w][0]<=p[2];
+    if((hard&&p[2]-l[2]>=THIN.gap)||hav(l,p)>=8||p[2]-l[2]>=3000||(l[3]<=0.5)!==(p[3]<=0.5))out.push(p)}
   out.push(pts[pts.length-1]);return out.map(compact);
 }
 function compact(p){return[+p[0].toFixed(6),+p[1].toFixed(6),Math.round(p[2]),+p[3].toFixed(2),p[4]==null?null:+p[4].toFixed(1),p[5]==null?null:+p[5].toFixed(2),p[6]==null?null:+p[6].toFixed(2),p[7]==null?null:+p[7].toFixed(2)]}
@@ -1253,6 +1267,15 @@ async function fillAdminStats(){const el=$("#adm-stats");if(!el)return;let x;
   ${statBlock("Shared drives",n(x.shared))}${statBlock("Follows",n(x.follows))}${statBlock("Kudos",n(x.kudos))}
   ${statBlock("Comments",n(x.comments))}${statBlock("Vehicles",n(x.vehicles))}${statBlock("Planned routes",n(x.routes))}</div>`}
 function linkify(t){return esc(t).replace(/https?:\/\/[^\s<]+[^\s<.,!?)]/g,u=>`<a href="${u}" target="_blank" rel="noopener">${u}</a>`)}
+// Horsepower from a drive, only when asked (the owner's request 2026-12-02): the Virtual Dyno is the engine, so this opens the
+// drive there instead of working power out here. The link carries the drive's points and its car's dyno values (Advanced
+// settings) after the #, deflated, so nothing reaches a server: https://dyno.turboloser.co/#d=... (virtual-dyno openDrive()).
+// The dyno finds every pull in it. Drives keep a point every 8 m or 3 s, so the numbers are rougher than from a full log.
+async function dynoDriveLink(d){if(typeof CompressionStream==="undefined")return "";
+  const pts=(d.pts||[]).map(p=>[p[0],p[1],p[2],p[3],p[4]]),car=((S.settings.garage||{})[d.vehicle]||{}).dyno||{};
+  const st=new Blob([JSON.stringify({v:1,n:d.title||"Drive",car,pts})]).stream().pipeThrough(new CompressionStream("deflate-raw"));
+  const u=new Uint8Array(await new Response(st).arrayBuffer());let b="";for(const c of u)b+=String.fromCharCode(c);
+  return "https://dyno.turboloser.co/#d="+btoa(b).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"")}
 // A dyno run posted from the Dyno Logger app: peaks, the curve, and a link that opens the chart in the Virtual Dyno.
 const DYNO_LINK=/^https:\/\/dyno\.turboloser\.co\/#c=[\w-]+$/;
 function dynoNum(v,dec){const n=Number(v);return isFinite(n)?n.toFixed(dec||0):"–"}
@@ -2143,7 +2166,7 @@ function openDrive(id,fresh){
       <div class="stack">${commentsHtml(d)}</div>
       <form class="row" id="c-form"><input type="text" id="c-in" placeholder="Add a comment" style="flex:1;min-width:0" maxlength="280"><button class="btn" type="submit">Post</button></form>
     </div>
-    ${d.remote?"":`<div class="row">${!window.claude?`<button class="btn" id="gpx" type="button">Export GPX</button>`:""}<span class="spacer"></span><button class="btn danger" id="del" type="button">Delete drive</button></div>`}
+    ${d.remote?"":`<div class="row">${!window.claude?`<button class="btn" id="gpx" type="button">Export GPX</button>`:""}${(d.pts||[]).length>=10?`<a class="btn" id="to-dyno" target="_blank" rel="noopener" hidden>Open in Virtual Dyno</a>`:""}<span class="spacer"></span><button class="btn danger" id="del" type="button">Delete drive</button></div>`}
     <div id="del-confirm" hidden class="notice row"><span style="flex:1">Delete “${esc(d.title)}” for good?</span><button class="btn ghost" id="del-no" type="button">Keep</button><button class="btn danger" id="del-yes" type="button">Delete</button></div>
   </div>`;
   sh.hidden=false;sh.scrollTop=0;document.body.style.overflow="hidden";
@@ -2167,6 +2190,7 @@ function openDrive(id,fresh){
     $("#add-photo").onclick=()=>pickPhoto(d);
     const rm=$("#rm-photo");if(rm)rm.onclick=async()=>{await photos.del(d.id);d.photo=false;save();openDrive(d.id);toast("Photo removed")}}
   const g=$("#gpx");if(g)g.onclick=()=>exportGpx(d);
+  const td=$("#to-dyno");if(td)dynoDriveLink(d).then(u=>{if(u){td.href=u;td.hidden=false}}).catch(()=>{});
   if(!$("#del"))return;
   $("#del").onclick=()=>{$("#del-confirm").hidden=false};$("#del-no").onclick=()=>{$("#del-confirm").hidden=true};
   $("#del-yes").onclick=()=>{if(d.video)delDriveVideo(d.video);S.drives=S.drives.filter(x=>x.id!==d.id);(S.deleted=S.deleted||[]).push(d.id);photos.del(d.id);save();closeSheet();toast("Drive deleted")};
