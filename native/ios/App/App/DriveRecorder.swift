@@ -11,8 +11,11 @@ import Capacitor
 // CarPlay tap with the phone locked never brings it on screen. So the recorder runs without the web view: Siri
 // ("Start Dragon Drive", "Dragon, I'm done"), CarPlay and the page all drive this one object.
 //
-// - Every fix is kept in memory and appended to a file as it arrives (Application Support/DriveRecorder), so a drive
-//   survives the app being closed or crashing: the next launch finishes it from the file.
+// - Every fix is kept in memory and appended to a file as it arrives (TurboloserKit's RunJournal, in Application
+//   Support/DriveRecorder: current.json and current.jsonl, the same files and format as before the kit, so a drive
+//   recorded by an older build is still recovered), so a drive survives the app being closed or crashing: the next
+//   launch finishes it from the file.
+// - The iPhone's GPS is TurboloserKit's RunLocation, set up the same way as the Dyno Logger's.
 // - A drive finished while the page is not running (Siri, CarPlay) is written to finished/<id>.json with its raw fixes.
 //   The page collects those when it next runs (DriveRecorderPlugin.finished), builds the drive with the same code as
 //   a drive finished on screen (naming, thinning, stats, the home privacy zone when it is shared), and then acks them.
@@ -74,7 +77,7 @@ struct DriveFix {
     }
 }
 
-final class DriveRecorder: NSObject, CLLocationManagerDelegate {
+final class DriveRecorder: NSObject {
     static let shared = DriveRecorder()
 
     // For DriveRecorderPlugin (same target).
@@ -117,8 +120,22 @@ final class DriveRecorder: NSObject, CLLocationManagerDelegate {
                               state: .init(distance: recording ? distText() : "", source: src, canFinish: recording))
     }
 
-    private var manager: CLLocationManager?
-    private var session: AnyObject?          // CLBackgroundActivitySession on iOS 17+
+    // Made on first use, always on the main thread (CoreLocation calls back on the thread that made the manager).
+    private var loc: RunLocation?
+    private var location: RunLocation {
+        if let l = loc { return l }
+        let l = RunLocation()
+        l.onLocations = { [weak self] ls in self?.locations(ls) }
+        l.onError = { [weak self] e in self?.note("error \((e as NSError).code)") }
+        l.onAccess = { [weak self] a in
+            guard let self = self, self.recording else { return }
+            self.note("auth " + a.name)
+        }
+        loc = l
+        return l
+    }
+    // The drive being recorded, on disk. finished/ sits next to its files.
+    private let journal = RunJournal.standard("DriveRecorder")
     private let motion = CMMotionManager()
     private var gPeak: Double = 0
     private var fixes: [DriveFix] = []
@@ -130,8 +147,6 @@ final class DriveRecorder: NSObject, CLLocationManagerDelegate {
     private var watchdog: Timer?
     private var stateTimer: Timer?
     private var booted = false
-    private var file: FileHandle?
-    private var unflushed = 0
     private var diagBackground = 0
     private var badRun = 0                   // fixes turned down (accuracy) since the last good one, and the best of them
     private var badBest = Double.infinity
@@ -208,13 +223,9 @@ final class DriveRecorder: NSObject, CLLocationManagerDelegate {
     // A RaceBox drive is different: if iOS ended the app in the background, it relaunches it for the RaceBox's next
     // message (resume), and the drive carries on from its file as if nothing happened.
     private func recoverInterrupted(resume: Bool) {
-        guard let meta = readJSON(currentMeta), let id = meta["id"] as? String else { return }
-        var rows: [DriveFix] = []
-        if let data = try? Data(contentsOf: currentFixes), let text = String(data: data, encoding: .utf8) {
-            for line in text.split(separator: "\n") {
-                if let d = line.data(using: .utf8), let r = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any], let f = DriveFix(r) { rows.append(f) }
-            }
-        }
+        guard let p = journal.pending(), let meta = p.metaObject, let id = meta["id"] as? String else { return }
+        // A line cut short by the crash is already left out by the journal.
+        let rows = p.objects.compactMap { DriveFix($0) }
         let src = meta["source"] as? String ?? "phone"
         var m: Double = 0, n = 0, last: DriveFix?
         for r in rows where accept(r, after: last, source: src) { if let l = last { m += hav(l, r) }; last = r; n += 1 }
@@ -229,7 +240,7 @@ final class DriveRecorder: NSObject, CLLocationManagerDelegate {
             out["interrupted"] = true
             writeJSON(out, to: finishedDir.appendingPathComponent(id + ".json"))
         }
-        removeCurrent()
+        journal.discard()
     }
 
     private func resumeRaceBox(meta: [String: Any], rows: [DriveFix], meters m: Double, good n: Int, last: DriveFix?) {
@@ -243,9 +254,8 @@ final class DriveRecorder: NSObject, CLLocationManagerDelegate {
         source = "racebox"
         deviceName = meta["device"] as? String ?? RaceBoxLink.shared.name
         recording = true
-        file = try? FileHandle(forWritingTo: currentFixes)
-        if #available(iOS 13.4, *) { _ = try? file?.seekToEnd() } else { file?.seekToEndOfFile() }
-        unflushed = 0
+        journal.flushEvery = 25
+        journal.resume()
         note("resumed after iOS relaunch")
         RaceBoxLink.shared.driveHold = true
         startStateTimer()
@@ -253,18 +263,14 @@ final class DriveRecorder: NSObject, CLLocationManagerDelegate {
 
     // MARK: start and finish
 
-    var authStatus: CLAuthorizationStatus {
-        let m = manager ?? CLLocationManager()
-        if #available(iOS 14.0, *) { return m.authorizationStatus }
-        return CLLocationManager.authorizationStatus()
-    }
+    var access: LocationAccess { loc?.access ?? .current }
 
     var appActive: Bool { UIApplication.shared.applicationState == .active }
 
     // Can location be started from where we are now: on screen with any permission, or anywhere with Always.
     // TurboloserKit's rule, the same as Dyno Logger's.
     func canStartHere() -> Bool {
-        LocationAccess(authStatus).canStart(appActive: appActive)
+        access.canStart(appActive: appActive)
     }
 
     // source: what to record from; nil is the page's choice (config). "phone" or "racebox"; anything else is the page's.
@@ -274,35 +280,23 @@ final class DriveRecorder: NSObject, CLLocationManagerDelegate {
         if pageDrive { return .already }
         let src = want ?? config.source
         if src == "racebox" { return startRaceBox(origin: origin) }
-        let a = authStatus
-        if a == .denied || a == .restricted { return .denied }
+        let a = access
+        if a.isOff { return .denied }
         if !force && src != "phone" && origin != "app" { return .needsPage }
         if !force && !canStartHere() { return .needsForeground }
 
-        let m = manager ?? CLLocationManager()
-        manager = m
-        m.delegate = self
-        m.desiredAccuracy = kCLLocationAccuracyBestForNavigation
-        m.distanceFilter = kCLDistanceFilterNone
-        m.activityType = .automotiveNavigation
-        m.pausesLocationUpdatesAutomatically = false
-        m.allowsBackgroundLocationUpdates = true
-        m.showsBackgroundLocationIndicator = true
-        if a == .notDetermined { m.requestWhenInUseAuthorization() }
-
         beginDrive(origin: origin, source: "phone", device: "")
 
-        if #available(iOS 17.0, *) {
-            if session == nil { session = CLBackgroundActivitySession() }
-        }
-        m.startUpdatingLocation()
+        // Best accuracy, never paused, background updates with the blue pill, a CLBackgroundActivitySession on
+        // iOS 17+, and While Using asked for the first time (never Always here).
+        location.beginRun()
         startMotion()
         GoPros.shared.drive(on: true)
-        note("start \(origin) " + authName(a) + (appActive ? "" : " locked"))
+        note("start \(origin) " + a.name + (appActive ? "" : " locked"))
 
         // Started off screen without Always (the car screen tries anyway): give up if no fix arrives.
         watchdog?.invalidate()
-        if !appActive && a != .authorizedAlways {
+        if !appActive && a != .always {
             watchdog = Timer.scheduledTimer(withTimeInterval: 20, repeats: false) { [weak self] _ in
                 guard let self = self, self.recording, self.seq == 0 else { return }
                 self.cancel(id: self.driveId)
@@ -326,7 +320,10 @@ final class DriveRecorder: NSObject, CLLocationManagerDelegate {
         source = src
         deviceName = device
         recording = true
-        openCurrent()
+        // A RaceBox sends 25 a second: forced to disk about once a second either way.
+        journal.flushEvery = src == "racebox" ? 25 : 15
+        try? journal.begin(metaObject: ["id": driveId, "start": startMs, "origin": origin, "vehicle": config.vehicle,
+                                        "source": source, "device": deviceName])
     }
 
     private func startStateTimer() {
@@ -388,10 +385,7 @@ final class DriveRecorder: NSObject, CLLocationManagerDelegate {
         if source == "racebox" {
             RaceBoxLink.shared.driveHold = false
         } else {
-            manager?.stopUpdatingLocation()
-            manager?.allowsBackgroundLocationUpdates = false
-            if #available(iOS 17.0, *) { (session as? CLBackgroundActivitySession)?.invalidate() }
-            session = nil
+            loc?.endRun(keepUpdating: false)
             motion.stopDeviceMotionUpdates()
         }
         recording = false
@@ -407,7 +401,7 @@ final class DriveRecorder: NSObject, CLLocationManagerDelegate {
         let rows = fixes, m = meters, n = good, ev = events, bg = diagBackground
         lock.unlock()
         let id = driveId
-        closeCurrent()
+        journal.close()
         var result: FinishResult = .tooShort
         if n >= 5 && m >= 100 {
             let out: [String: Any] = ["id": id, "start": startMs, "end": rows.last?.t ?? startMs, "origin": self.origin,
@@ -417,7 +411,8 @@ final class DriveRecorder: NSObject, CLLocationManagerDelegate {
             writeJSON(out, to: finishedDir.appendingPathComponent(id + ".json"))
             result = .saved(meters: m)
         }
-        removeCurrent()
+        // Only now: a crash before this line still finds the drive in the journal next launch.
+        journal.discard()
         driveId = ""
         publish()
         NotificationCenter.default.post(name: DriveRecorder.changed, object: nil, userInfo: ["recording": false, "id": id, "finished": true])
@@ -430,8 +425,7 @@ final class DriveRecorder: NSObject, CLLocationManagerDelegate {
         guard recording, id == nil || id == driveId else { return }
         note("cancel")
         stopSensors()
-        closeCurrent()
-        removeCurrent()
+        journal.discard()
         driveId = ""
         publish()
         NotificationCenter.default.post(name: DriveRecorder.changed, object: nil, userInfo: ["recording": false])
@@ -517,9 +511,9 @@ final class DriveRecorder: NSObject, CLLocationManagerDelegate {
     }
 
     func status() -> [String: Any] {
-        var r: [String: Any] = ["status": authName(authStatus), "recording": recording, "pageDrive": pageDrive,
+        var r: [String: Any] = ["status": access.name, "recording": recording, "pageDrive": pageDrive,
                                 "finished": finishedIds().count, "racebox": RaceBoxLink.shared.status()]
-        if #available(iOS 14.0, *) { r["precise"] = (manager ?? CLLocationManager()).accuracyAuthorization == .fullAccuracy }
+        r["precise"] = location.precise
         if recording { r["id"] = driveId; r["start"] = startMs; r["origin"] = origin; r["source"] = source; r["device"] = deviceName }
         return r
     }
@@ -533,30 +527,14 @@ final class DriveRecorder: NSObject, CLLocationManagerDelegate {
     }
 
     // "Always": asked once by iOS while the app is on screen; after that only Settings can change it.
-    private var alwaysWaiters: [(String) -> Void] = []
+    // (When iOS has already asked once it shows nothing; the kit answers with the permission as it is after 2.5 s.)
     func requestAlways(_ done: @escaping (String) -> Void) {
-        let m = manager ?? CLLocationManager()
-        manager = m
-        m.delegate = self
-        let a = authStatus
-        if a == .authorizedAlways || a == .denied || a == .restricted { done(authName(a)); return }
-        alwaysWaiters.append(done)
-        m.requestAlwaysAuthorization()
-        // No answer when iOS has already asked once: report what we have.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in self?.answerAlways(prompted: false) }
-    }
-
-    private func answerAlways(prompted: Bool) {
-        if alwaysWaiters.isEmpty { return }
-        let a = authStatus
-        if !prompted && a == .notDetermined { return }
-        let w = alwaysWaiters; alwaysWaiters = []
-        for f in w { f(authName(a)) }
+        location.requestAlways { a in done(a.name) }
     }
 
     // MARK: location and motion
 
-    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+    private func locations(_ locations: [CLLocation]) {
         guard recording, source == "phone" else { return }
         var rows: [DriveFix] = []
         for l in locations where l.timestamp >= startedAt.addingTimeInterval(-2) && l.horizontalAccuracy >= 0 {
@@ -579,7 +557,7 @@ final class DriveRecorder: NSObject, CLLocationManagerDelegate {
     private func append(_ rows: [DriveFix]) {
         let bg = !appActive
         lock.lock()
-        var lines = ""
+        var lines: [[String: Any]] = []
         var gaps: [String] = []
         for var r in rows {
             seq += 1; r.seq = seq; r.bg = bg
@@ -593,27 +571,13 @@ final class DriveRecorder: NSObject, CLLocationManagerDelegate {
                 if let l = lastGood { meters += hav(l, r) }; lastGood = r; good += 1; badRun = 0; badBest = .infinity
             } else if source != "racebox" && !(r.acc <= 40) { badRun += 1; badBest = min(badBest, r.acc) }
             fixes.append(r)
-            if let d = try? JSONSerialization.data(withJSONObject: r.dict), let s = String(data: d, encoding: .utf8) { lines += s + "\n" }
+            lines.append(r.dict)
         }
         if fixes.count > maxKept { fixes.removeFirst(fixes.count - maxKept) }
-        unflushed += rows.count
         lock.unlock()
         for g in gaps { note(g) }
-        if let d = lines.data(using: .utf8) { file?.write(d) }
-        // A RaceBox sends 25 a second: write to disk about once a second either way.
-        if unflushed >= (source == "racebox" ? 25 : 15) { flush() }
-    }
-
-    func locationManager(_ manager: CLLocationManager, didFailWithError err: Error) {
-        if let e = err as? CLError, e.code == .locationUnknown { return }
-        note("error \((err as NSError).code)")
-    }
-
-    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
-        let s = authStatus
-        if recording { note("auth " + authName(s)) }
-        if s != .notDetermined { answerAlways(prompted: true) }
-        if recording && (s == .authorizedAlways || s == .authorizedWhenInUse) { manager.startUpdatingLocation() }
+        // Written at once; forced to disk every flushEvery fixes (set by source in beginDrive).
+        journal.append(objects: lines)
     }
 
     // The same g as the page's: the largest sideways-and-along acceleration (gravity taken out) since the last fix.
@@ -649,17 +613,6 @@ final class DriveRecorder: NSObject, CLLocationManagerDelegate {
         return 2 * 6371000 * asin(min(1, sqrt(h)))
     }
 
-    private func authName(_ s: CLAuthorizationStatus) -> String {
-        switch s {
-        case .notDetermined: return "prompt"
-        case .denied: return "denied"
-        case .restricted: return "restricted"
-        case .authorizedAlways: return "always"
-        case .authorizedWhenInUse: return "whenInUse"
-        @unknown default: return "unknown"
-        }
-    }
-
     private func note(_ e: String) {
         let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
         lock.lock(); events.append("\(e) \(f.string(from: Date()))"); if events.count > 30 { events.removeFirst(events.count - 30) }; lock.unlock()
@@ -667,45 +620,20 @@ final class DriveRecorder: NSObject, CLLocationManagerDelegate {
 
     // MARK: files (readable and writable with the phone locked, once it has been unlocked since it was turned on)
 
-    private lazy var dir: URL = {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("DriveRecorder", isDirectory: true)
-        let fin = base.appendingPathComponent("finished", isDirectory: true)
+    // Drives finished here, waiting for the page (importNative, then ack). The drive in progress is the journal's.
+    private lazy var finishedDir: URL = {
+        let fin = journal.directory.appendingPathComponent("finished", isDirectory: true)
         let attrs: [FileAttributeKey: Any] = [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
         try? FileManager.default.createDirectory(at: fin, withIntermediateDirectories: true, attributes: attrs)
-        return base
+        return fin
     }()
-    private var finishedDir: URL { dir.appendingPathComponent("finished", isDirectory: true) }
-    private var currentMeta: URL { dir.appendingPathComponent("current.json") }
-    private var currentFixes: URL { dir.appendingPathComponent("current.jsonl") }
 
     private func finishedIds() -> [String] {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: finishedDir.path)) ?? []
         return names.filter { $0.hasSuffix(".json") }.map { String($0.dropLast(5)) }.sorted()
     }
 
-    private func openCurrent() {
-        writeJSON(["id": driveId, "start": startMs, "origin": origin, "vehicle": config.vehicle, "source": source, "device": deviceName], to: currentMeta)
-        FileManager.default.createFile(atPath: currentFixes.path, contents: nil,
-                                       attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
-        file = try? FileHandle(forWritingTo: currentFixes)
-        unflushed = 0
-    }
-
-    private func flush() {
-        if let f = file { if #available(iOS 13.0, *) { try? f.synchronize() } else { f.synchronizeFile() } }
-        unflushed = 0
-    }
-
-    private func closeCurrent() {
-        flush()
-        if let f = file { if #available(iOS 13.0, *) { try? f.close() } else { f.closeFile() } }
-        file = nil
-    }
-
-    private func removeCurrent() {
-        try? FileManager.default.removeItem(at: currentMeta)
-        try? FileManager.default.removeItem(at: currentFixes)
-    }
+    private func flush() { journal.flush() }
 
     private func readJSON(_ url: URL) -> [String: Any]? {
         guard let d = try? Data(contentsOf: url) else { return nil }

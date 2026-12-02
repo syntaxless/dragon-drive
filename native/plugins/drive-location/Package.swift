@@ -10,14 +10,17 @@ let package = Package(
             targets: ["DriveLocationPlugin"])
     ],
     dependencies: [
-        .package(url: "https://github.com/ionic-team/capacitor-swift-pm.git", from: "8.0.0")
+        .package(url: "https://github.com/ionic-team/capacitor-swift-pm.git", from: "8.0.0"),
+        // The same requirement as the app target's (App.xcodeproj), so Xcode resolves one copy.
+        .package(url: "https://github.com/syntaxless/turboloser-kit", branch: "main")
     ],
     targets: [
         .target(
             name: "DriveLocationPlugin",
             dependencies: [
                 .product(name: "Capacitor", package: "capacitor-swift-pm"),
-                .product(name: "Cordova", package: "capacitor-swift-pm")
+                .product(name: "Cordova", package: "capacitor-swift-pm"),
+                .product(name: "TurboloserKit", package: "turboloser-kit")
             ],
             path: "ios/Sources/DriveLocationPlugin")
     ]

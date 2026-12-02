@@ -2,6 +2,7 @@ import Foundation
 import Capacitor
 import CoreLocation
 import UIKit
+import TurboloserKit
 
 // Background GPS for a drive.
 //
@@ -13,8 +14,13 @@ import UIKit
 // Each fix has a sequence number and stays here until the page confirms it has it (drain's `after`), so
 // an answer lost while the page was being paused costs nothing: the next drain sends the fixes again.
 // drain() also returns `diag`, a few counters that show what happened while the phone was locked.
+//
+// The location setup itself is TurboloserKit's RunLocation, the same as the app's DriveRecorder and the Dyno Logger:
+// best accuracy, never paused, background updates with the blue pill, a CLBackgroundActivitySession on iOS 17+.
+// In builds with DriveRecorder the page uses this plugin only to keep the app awake while it records from a Dragy or
+// other Bluetooth GPS (geoWatch), and as the fallback when the recorder doesn't answer.
 @objc(DriveLocationPlugin)
-public class DriveLocationPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDelegate {
+public class DriveLocationPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "DriveLocationPlugin"
     public let jsName = "DriveLocation"
     public let pluginMethods: [CAPPluginMethod] = [
@@ -25,12 +31,11 @@ public class DriveLocationPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
         CAPPluginMethod(name: "openSettings", returnType: CAPPluginReturnPromise)
     ]
 
-    private var manager: CLLocationManager?
+    private var loc: RunLocation?           // made on the main thread on first use
     private var running = false
     private var started = Date()
     private var fixes: [[String: Any]] = []
     private var error: String?
-    private var session: AnyObject?   // CLBackgroundActivitySession on iOS 17+
     private let lock = NSLock()
     private let maxKept = 20000       // about 5.5 hours at 1 Hz between two drains
     private var seq = 0
@@ -63,52 +68,34 @@ public class DriveLocationPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
         }
     }
 
-    private func authName(_ s: CLAuthorizationStatus) -> String {
-        switch s {
-        case .notDetermined: return "prompt"
-        case .denied: return "denied"
-        case .restricted: return "restricted"
-        case .authorizedAlways: return "always"
-        case .authorizedWhenInUse: return "whenInUse"
-        @unknown default: return "unknown"
-        }
-    }
-
-    private func currentAuth(_ m: CLLocationManager) -> CLAuthorizationStatus {
-        if #available(iOS 14.0, *) { return m.authorizationStatus }
-        return CLLocationManager.authorizationStatus()
+    private var location: RunLocation {
+        if let l = loc { return l }
+        let l = RunLocation()
+        l.onLocations = { [weak self] ls in self?.received(ls) }
+        l.onError = { [weak self] e in self?.failed(e) }
+        l.onAccess = { [weak self] a in self?.accessChanged(a) }
+        loc = l
+        return l
     }
 
     @objc func start(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
-            let m = self.manager ?? CLLocationManager()
-            self.manager = m
-            m.delegate = self
-            m.desiredAccuracy = kCLLocationAccuracyBestForNavigation
-            m.distanceFilter = kCLDistanceFilterNone
-            m.activityType = .automotiveNavigation
-            m.pausesLocationUpdatesAutomatically = false
-            m.allowsBackgroundLocationUpdates = true
-            m.showsBackgroundLocationIndicator = true
+            let l = self.location
             self.lock.lock(); self.fixes.removeAll(); self.error = nil; self.seq = 0; self.total = 0; self.inBackground = 0; self.lastFix = nil; self.events.removeAll(); self.lock.unlock()
             self.observeApp()
             self.started = Date()
             self.running = true
-            let auth = self.currentAuth(m)
-            if auth == .denied || auth == .restricted {
+            let auth = l.access
+            if auth.isOff {
                 self.running = false
-                call.resolve(["status": self.authName(auth)])
+                call.resolve(["status": auth.name])
                 return
             }
             // "While Using" is enough: updates started on screen carry on in the background with the
-            // blue pill showing. "Always" is never asked for.
-            if auth == .notDetermined { m.requestWhenInUseAuthorization() }
-            if #available(iOS 17.0, *) {
-                if self.session == nil { self.session = CLBackgroundActivitySession() }
-            }
-            m.startUpdatingLocation()
-            self.note("start " + self.authName(auth) + (UIApplication.shared.backgroundRefreshStatus == .available ? "" : " no-bg-refresh"))
-            call.resolve(["status": self.authName(auth)])
+            // blue pill showing. "Always" is never asked for (beginRun asks for While Using the first time).
+            l.beginRun()
+            self.note("start " + auth.name + (UIApplication.shared.backgroundRefreshStatus == .available ? "" : " no-bg-refresh"))
+            call.resolve(["status": auth.name])
         }
     }
 
@@ -132,13 +119,8 @@ public class DriveLocationPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
     @objc func stop(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             self.running = false
-            self.manager?.stopUpdatingLocation()
-            self.manager?.allowsBackgroundLocationUpdates = false
+            self.loc?.endRun(keepUpdating: false)
             self.note("stop")
-            if #available(iOS 17.0, *) {
-                (self.session as? CLBackgroundActivitySession)?.invalidate()
-            }
-            self.session = nil
             self.lock.lock()
             let out = self.fixes
             self.fixes.removeAll()
@@ -149,9 +131,8 @@ public class DriveLocationPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
 
     @objc func status(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
-            let m = self.manager ?? CLLocationManager()
-            var res: [String: Any] = ["status": self.authName(self.currentAuth(m)), "running": self.running]
-            if #available(iOS 14.0, *) { res["precise"] = m.accuracyAuthorization == .fullAccuracy }
+            let l = self.location
+            let res: [String: Any] = ["status": l.access.name, "running": self.running, "precise": l.precise]
             call.resolve(res)
         }
     }
@@ -165,10 +146,7 @@ public class DriveLocationPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
         }
     }
 
-    public func locationManagerDidPauseLocationUpdates(_ manager: CLLocationManager) { note("paused") }
-    public func locationManagerDidResumeLocationUpdates(_ manager: CLLocationManager) { note("resumed") }
-
-    public func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+    private func received(_ locations: [CLLocation]) {
         guard running else { return }
         // iOS can hand over several fixes at once in the background: keep all of them.
         let rows: [[String: Any]] = locations.filter { $0.timestamp >= started.addingTimeInterval(-2) && $0.horizontalAccuracy >= 0 }.map { l in
@@ -194,21 +172,17 @@ public class DriveLocationPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
         lock.unlock()
     }
 
-    public func locationManager(_ manager: CLLocationManager, didFailWithError err: Error) {
-        if let e = err as? CLError, e.code == .locationUnknown { return }   // no fix yet; it keeps trying
+    // (The transient "no fix yet" is left out by RunLocation; it keeps trying.)
+    private func failed(_ err: Error) {
         lock.lock()
         error = (err as? CLError)?.code == .denied ? "denied" : err.localizedDescription
         lock.unlock()
         note("error \((err as NSError).code)")
     }
 
-    public func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
-        let s = currentAuth(manager)
-        if running { note("auth " + authName(s)) }
-        if s == .denied || s == .restricted {
-            lock.lock(); error = "denied"; lock.unlock()
-        } else if running && s != .notDetermined {
-            manager.startUpdatingLocation()
-        }
+    // A permission granted mid-drive restarts updates in RunLocation itself.
+    private func accessChanged(_ s: LocationAccess) {
+        if running { note("auth " + s.name) }
+        if s.isOff { lock.lock(); error = "denied"; lock.unlock() }
     }
 }
