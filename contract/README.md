@@ -62,6 +62,13 @@ Rules every app follows:
 
 Known gap: the logger syncs only the cover photo, not `photos`.
 
+Tire size is stored as the sidewall's three numbers (`tireWidthMm`, `tireAspectPct`, `wheelIn`) with the pull gear's
+`gearRatio` and `finalDrive`. The dyno works out RPM per MPH from them only for a run with no RPM; a measured or typed
+`rpmPerMph` always wins. `tankL` is the tank's size; the fuel level is per run (OBD-II PID 0x2F or typed) and is not
+stored with the car. `fuelLbPerGal` is the fuel type as its weight (gasoline 6.1, E30 6.21, E50 6.33, E60 6.38, E85 6.52, diesel 7.1 lb per US
+gallon); each app shows the names. The octane or blend of one run (91, 93, E30, race gas) is a label on the run, not a
+car field, and is never used in the math.
+
 ## Dyno run
 
 See `dyno-run.sample.json`. A row of a curve is `[x, hp, tq, whp, boost, s]` everywhere: the share link's `c`, a
