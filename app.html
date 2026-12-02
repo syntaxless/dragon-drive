@@ -2054,78 +2054,13 @@ function openPlanner(editId){
 }
 
 /* ================= GoPro ================= */
-// GoPro telemetry (GPMF) reader: finds the metadata track in a GoPro MP4 and pulls out GPS.
-// Reads only the parts of the file it needs, so multi-GB clips are fine.
+// GoPro GPS comes from Video Overlay's widget module (readGoProGps): it reads only the metadata track, so multi-GB
+// clips are fine. Fixes without a lock or with a DOP over 5 are dropped. Returns null for a file with no GoPro telemetry.
 async function goproTrack(file){
-  const rd=async(o,n)=>new DataView(await file.slice(o,o+n).arrayBuffer());
-  const str=(dv,o,n)=>{let s="";for(let i=0;i<n;i++)s+=String.fromCharCode(dv.getUint8(o+i));return s};
-  // top-level boxes: find moov
-  let off=0,moov=null;const size=file.size;
-  while(off+8<=size){const h=await rd(off,16);let sz=h.getUint32(0);const ty=str(h,4,4);let hl=8;
-    if(sz===1){sz=Number(h.getBigUint64(8));hl=16}else if(sz===0)sz=size-off;
-    if(ty==="moov"){moov={o:off+hl,n:sz-hl};break}if(sz<8)break;off+=sz}
-  if(!moov)return null;
-  const mv=await rd(moov.o,moov.n);
-  function kids(o,end){const out=[];while(o+8<=end){let sz=mv.getUint32(o);const ty=str(mv,o+4,4);let hl=8;if(sz===1){sz=Number(mv.getBigUint64(o+8));hl=16}else if(sz===0)sz=end-o;if(sz<8)break;out.push({ty,o:o+hl,end:o+sz});o+=sz}return out}
-  const find=(list,ty)=>list.find(b=>b.ty===ty);
-  let meta=null;
-  for(const t of kids(0,mv.byteLength).filter(b=>b.ty==="trak")){
-    const mdia=find(kids(t.o,t.end),"mdia");if(!mdia)continue;const mk=kids(mdia.o,mdia.end);
-    const minf=find(mk,"minf");if(!minf)continue;const stbl=find(kids(minf.o,minf.end),"stbl");if(!stbl)continue;const sk=kids(stbl.o,stbl.end);
-    const stsd=find(sk,"stsd");if(!stsd||str(mv,stsd.o+12,4)!=="gpmd")continue;
-    const mdhd=find(mk,"mdhd");const v=mv.getUint8(mdhd.o);const timescale=mv.getUint32(mdhd.o+(v===1?20:12));
-    meta={timescale,sk};break}
-  if(!meta)return null;
-  const {sk,timescale}=meta;const B=t=>find(sk,t);
-  // sample sizes
-  const stsz=B("stsz");const fixed=mv.getUint32(stsz.o+4),count=mv.getUint32(stsz.o+8);const sizes=[];for(let i=0;i<count;i++)sizes.push(fixed||mv.getUint32(stsz.o+12+i*4));
-  // chunk offsets
-  const co=B("stco")||B("co64");const nch=mv.getUint32(co.o+4);const chunks=[];for(let i=0;i<nch;i++)chunks.push(co.ty==="co64"?Number(mv.getBigUint64(co.o+8+i*8)):mv.getUint32(co.o+8+i*4));
-  // sample-to-chunk
-  const stsc=B("stsc");const ns=mv.getUint32(stsc.o+4);const runs=[];for(let i=0;i<ns;i++)runs.push([mv.getUint32(stsc.o+8+i*12),mv.getUint32(stsc.o+12+i*12)]);
-  const offs=[];let si=0;for(let c=0;c<nch&&si<count;c++){let per=0;for(const r of runs)if(r[0]<=c+1)per=r[1];let o=chunks[c];for(let k=0;k<per&&si<count;k++){offs.push(o);o+=sizes[si++]}}
-  // sample times
-  const stts=B("stts");const ne=mv.getUint32(stts.o+4);const times=[];let tt=0;for(let i=0;i<ne;i++){const n=mv.getUint32(stts.o+8+i*8),d=mv.getUint32(stts.o+12+i*8);for(let k=0;k<n;k++){times.push([tt/timescale,d/timescale]);tt+=d}}
-  const pts=[];let anchor=null;let model="";
-  for(let i=0;i<offs.length;i++){
-    const dv=await rd(offs[i],sizes[i]);const[t0,dur]=times[i]||[i,1];
-    const got=parseGpmf(dv,str);if(got.model)model=got.model;
-    for(const g of got.gps){const n=g.rows.length;
-      for(let k=0;k<n;k++){const r=g.rows[k];let utc=null;
-        if(g.gps9){utc=Date.UTC(2000,0,1)+r.days*864e5+r.secs*1000}
-        else if(g.utc!=null)utc=g.utc+k*(dur*1000/n);
-        const vt=t0+k*dur/n;
-        const fx=r.fix!=null?r.fix:g.fix;
-        if(utc!=null&&!anchor&&fx>=2)anchor={utc,vt};
-        if(fx<2||(r.dop!=null&&r.dop>5))continue;
-        pts.push({vt,utc,lat:r.lat,lon:r.lon,alt:r.alt,v:r.s2})}}}
-  if(!pts.length)return{pts:[],model,start:null};
-  // video time -> wall clock, from the first locked fix
-  const base=anchor?anchor.utc-anchor.vt*1000:null;
-  return{model,start:base,pts:pts.map(p=>({...p,t:base!=null?Math.round(base+p.vt*1000):null}))};
-}
-function parseGpmf(dv,str){
-  const out={gps:[],model:""};const SZ={b:1,B:1,c:1,s:2,S:2,l:4,L:4,f:4,d:8,j:8,J:8,q:4,Q:8,U:16,F:4,G:16};
-  function walk(o,end,ctx){
-    while(o+8<=end){const key=str(dv,o,4),type=String.fromCharCode(dv.getUint8(o+4)),ss=dv.getUint8(o+5),rep=dv.getUint16(o+6);const len=ss*rep,d=o+8,next=d+((len+3)&~3);
-      if(key==="\0\0\0\0")break;
-      if(dv.getUint8(o+4)===0){walk(d,Math.min(d+len,end),key==="STRM"?{scal:null,type:null,utc:null,fix:3,dop:null}:ctx)}
-      else if(key==="DVNM"||key==="MINF"){if(!out.model)out.model=str(dv,d,len).replace(/\0+$/,"")}
-      else if(ctx&&key==="SCAL"){const n=SZ[type]||4;ctx.scal=[];for(let i=0;i<len/n;i++)ctx.scal.push(num(type,d+i*n))}
-      else if(ctx&&key==="TYPE"){ctx.type=str(dv,d,len).replace(/\0+$/,"")}
-      else if(ctx&&key==="GPSU"){const s=str(dv,d,16);const m=s.match(/^(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)\.(\d+)/);if(m)ctx.utc=Date.UTC(2000+ +m[1],+m[2]-1,+m[3],+m[4],+m[5],+m[6],+m[7].padEnd(3,"0").slice(0,3))}
-      else if(ctx&&key==="GPSF"){ctx.fix=num(type,d)}
-      else if(ctx&&key==="GPSP"){ctx.dop=num(type,d)/100}
-      else if(ctx&&(key==="GPS5"||key==="GPS9")){
-        const gps9=key==="GPS9";const types=gps9?(type==="?"&&ctx.type?ctx.type:"lllllllSS"):"lllll";const sc=ctx.scal||[1];const rows=[];
-        for(let r=0;r<rep;r++){let p=d+r*ss;const v=[];for(let f=0;f<types.length;f++){const t=types[f];v.push(num(t,p)/(sc[f]!=null?sc[f]:sc[0]));p+=SZ[t]}
-          const row={lat:v[0],lon:v[1],alt:v[2],s2:v[3],s3:v[4],dop:ctx.dop};
-          if(gps9){row.days=v[5];row.secs=v[6];row.dop=v[7];row.fix=Math.round(v[8])}rows.push(row)}
-        out.gps.push({gps9,rows,utc:ctx.utc,fix:ctx.fix})}
-      o=next}
-  }
-  function num(t,o){switch(t){case"b":return dv.getInt8(o);case"B":return dv.getUint8(o);case"s":return dv.getInt16(o);case"S":return dv.getUint16(o);case"l":return dv.getInt32(o);case"L":return dv.getUint32(o);case"f":return dv.getFloat32(o);case"d":return dv.getFloat64(o);case"j":return Number(dv.getBigInt64(o));case"J":return Number(dv.getBigUint64(o));default:return dv.getInt32(o)}}
-  walk(0,dv.byteLength,null);return out;
+  const K=await ovKit(),gp=await K.readGoProGps(file,{maxDop:5});if(!gp)return null;
+  // video time -> wall clock, from the camera's GPS clock (only trusted when some fix was good enough to keep)
+  const base=gp.startTime!=null&&gp.samples.length?gp.startTime*1000:null;
+  return{model:gp.model||"",start:base,pts:gp.samples.map(s=>({vt:s.t,lat:s.lat,lon:s.lon,alt:s.alt,v:s.speed,t:base!=null?Math.round(base+s.t*1000):null}))};
 }
 // Turn one or more GoPro clips (a long recording is split into several files) into a drive.
 async function importGoPro(files){
@@ -2416,7 +2351,7 @@ async function openShare(id,back){
 
 /* ================= overlay video ================= */
 // Pick a clip filmed during the drive, line it up with the GPS timeline, and burn in live data.
-// Widget looks (ring, needle and digital speed, compass, elevation, Retro HUD) come from syntaxless/video-overlay.
+// The widgets (speed, g-force, map, elevation, compass, both looks) and the GoPro reader are Video Overlay's widget module.
 // Export re-encodes frame by frame with Mediabunny (vendor/mediabunny, MPL-2.0) where the browser has WebCodecs,
 // so it runs faster than real time and keeps audio; otherwise it records the preview in real time with MediaRecorder.
 const OV_THEMES=[["dd","Dragon Drive"],["retro","Retro HUD"]];
@@ -2435,29 +2370,32 @@ function telemetry(d){
   for(let i=0;i<n;i++){if(j<i)j=i;while(j<n-1&&hav(P[i],P[j])<10)j++;
     if(P[i][3]>1&&hav(P[i],P[j])>=10){const k=Math.cos(rad(P[i][0]));last=(Math.atan2((P[j][1]-P[i][1])*k,P[j][0]-P[i][0])*180/Math.PI+360)%360}Hd[i]=last}
   for(let i=n-2;i>=0;i--)if(Hd[i]==null)Hd[i]=Hd[i+1];
-  // elevation profile, at most 600 points
-  const E=[];P.forEach((p,i)=>{if(p[4]!=null)E.push([T[i],p[4]])});const step=Math.max(1,Math.ceil(E.length/600));
-  const prof=E.length>1?E.filter((e,i)=>i%step===0||i===E.length-1):null;
-  const elev=prof&&{pts:prof,min:Math.min(...prof.map(e=>e[1])),max:Math.max(...prof.map(e=>e[1]))};
   const runs=[];for(const r of RUN_DEFS){const v=d.stats.runs&&d.stats.runs[r.k];if(v)for(const a of (v.all||[v]))runs.push({label:r.label,at:a.at,t:a.t,best:a.t===v.t})}
-  return{d,T,G,runs,elev,dur:T[n-1],
+  return{d,T,G,runs,dur:T[n-1],
     at(t){t=Math.max(0,Math.min(T[n-1],t));let lo=0,hi=n-1;while(hi-lo>1){const m=(lo+hi)>>1;if(T[m]<=t)lo=m;else hi=m}
       const f=T[hi]>T[lo]?(t-T[lo])/(T[hi]-T[lo]):0,L=(a,b)=>a+(b-a)*f,A=P[lo],B=P[hi];
       let hd=Hd[lo];if(hd!=null&&Hd[hi]!=null){let dh=Hd[hi]-hd;if(dh>180)dh-=360;if(dh<-180)dh+=360;hd=(hd+dh*f+360)%360}
       const alt=A[4]!=null&&B[4]!=null?L(A[4],B[4]):A[4]!=null?A[4]:B[4];
       return{i:lo,f,lat:L(A[0],B[0]),lon:L(A[1],B[1]),v:L(A[3],B[3]),alt,hd,gx:L(G[lo][1],G[hi][1]),gy:L(G[lo][0],G[hi][0])}}};
 }
+// The widgets come from Video Overlay's widget module (vendor/video-overlay, MIT, from syntaxless/video-overlay; refresh it
+// with sh vendor-overlay.sh, never edit the copy). Dragon Drive adds its corner layout and the car-only pieces on top:
+// timed runs and the title. The module loads with the video screen; until then nothing is drawn.
+let OVK=null;
+function ovKit(){return OVK?Promise.resolve(OVK):import("./vendor/video-overlay/video-overlay.js").then(m=>(OVK=m))}
 const OV_F='"Barlow Condensed","Arial Narrow",sans-serif';
-const OV_BLUE="#0a84ff",OV_PANEL="rgba(10,14,13,.55)";
-const COMPASS_PTS=["N","NE","E","SE","S","SW","W","NW"];
-const compassPoint=deg=>COMPASS_PTS[Math.round((((deg%360)+360)%360)/45)%8];
+const OV_SKIN={font:OV_F,size:1.15,panel:"rgba(10,14,13,.55)",fill:"#0a84ff",marker:"#0a84ff"};
+const OV_LOOK={bar:"bar",ring:"arc",needle:"dial",digital:"digital"};
+// Route and elevation profile on drive time, made once per drive.
+function ovProj(tl){if(!("proj" in tl))tl.proj=OVK.projectTrack(tl.d.pts.map((p,i)=>({t:tl.T[i],lat:p[0],lon:p[1]})));return tl.proj}
+function ovProf(tl){if(!("prof" in tl))tl.prof=OVK.profileOf(tl.d.pts.map((p,i)=>({t:tl.T[i],alt:p[4]})));return tl.prof}
 // Everything the widgets need for frame time t (seconds since the drive started).
 function ovFrame(W,H,tl,t,box,st){
   const u=Math.min(W,H)/1080,k=tl.at(t),inDrive=t>=0&&t<=tl.dur,on=w=>!st.hide.includes(w);
   const top=fSpeed(tl.d.stats.max||0);
-  return{W,H,u,k,t,inDrive,on,tl,box,st,
+  return{W,H,u,k,t,inDrive,on,tl,box,st,units:U()==="mi"?"imperial":"metric",
     sp:inDrive?fSpeed(k.v):0,top:Math.max(1,top),dialMax:Math.max(60,Math.ceil(top*1.1/20)*20),
-    gx:inDrive?k.gx:0,gy:inDrive?k.gy:0,hd:inDrive?k.hd:null,alt:inDrive?k.alt:null,el:Math.max(0,Math.min(tl.dur,t))};
+    gx:inDrive?k.gx:0,gy:inDrive?k.gy:0,hd:inDrive&&k.hd!=null?k.hd:undefined,alt:inDrive&&k.alt!=null?k.alt:undefined,el:Math.max(0,Math.min(tl.dur,t))};
 }
 const fmtElapsed=el=>`${Math.floor(el/60)}:${String(Math.floor(el%60)).padStart(2,"0")}.${Math.floor(el*10%10)}`;
 // Which timed run to show: one that just finished, else one in progress.
@@ -2473,156 +2411,53 @@ function ovLayout(f,speedW){
   return{m,g,e};
 }
 function drawOverlay(g,W,H,tl,t,box,st){
+  if(!OVK)return;
   st=st||ovStyle();const f=ovFrame(W,H,tl,t,box,st);
   g.save();g.textBaseline="alphabetic";g.textAlign="left";
   if(st.theme==="retro")drawRetro(g,f);else drawStandard(g,f);
   g.restore();
 }
 
-/* ---- Dragon Drive look ---- */
-function ovPanel(g,x,y,w,h,r){g.fillStyle=OV_PANEL;roundRect(g,x,y,w,h,r);g.fill()}
+/* ---- Dragon Drive look: the module's standard widgets in Dragon Drive's font and blue ---- */
 function drawStandard(g,f){
-  const{W,H,u,on,tl,k,box,inDrive}=f,F=OV_F;
+  const K=OVK,{W,H,u,on,tl,box,inDrive}=f,F=OV_F,m=36*u;
   let speedW=0;
-  if(on("speed"))speedW=drawSpeedStd(g,f);
+  if(on("speed"))speedW=K.drawSpeedGauge(g,m,H-m,u,f.sp,{look:OV_LOOK[f.st.speed],max:f.st.speed==="bar"?f.top:f.dialMax,label:f.st.speed==="bar"?sLabel():sLabel().toUpperCase()},OV_SKIN);
   const L=ovLayout(f,speedW);
-  if(on("g")){const R=88*u,cx=L.g.x+L.g.w/2,cy=L.g.y+L.g.h/2;ovPanel(g,L.g.x,L.g.y,L.g.w,L.g.h,22*u);
-    g.strokeStyle="rgba(255,255,255,.25)";g.lineWidth=2*u;for(const r of [.5,1]){g.beginPath();g.arc(cx,cy,R*r/1.2,0,7);g.stroke()}
-    g.beginPath();g.moveTo(cx-R,cy);g.lineTo(cx+R,cy);g.moveTo(cx,cy-R);g.lineTo(cx,cy+R);g.stroke();
-    const gm=Math.hypot(f.gx,f.gy),cl=Math.min(1,1.2/Math.max(gm,1e-6));
-    g.fillStyle="#ff7a45";g.beginPath();g.arc(cx+f.gx*cl*R/1.2,cy-f.gy*cl*R/1.2,13*u,0,7);g.fill();
-    g.fillStyle="#fff";g.font=`700 ${34*u}px ${F}`;g.textAlign="center";g.fillText(gm.toFixed(2)+" g",cx,cy+R+8*u);g.textAlign="left"}
-  if(on("elev")&&tl.elev)drawElevStd(g,f,L.e);
-  if(on("map")&&box){const bw=260*u,bx=W-36*u-bw,by=36*u;ovPanel(g,bx,by,bw,bw,22*u);const ofs=p=>{const[a,b]=box.P(p);return[bx+a*u,by+b*u]};
-    g.globalAlpha=.4;strokePath(g,ofs,tl.d.pts,"#ffffff",6*u);g.globalAlpha=1;
-    if(inDrive){const done=tl.d.pts.slice(0,k.i+1).concat([[k.lat,k.lon]]);strokePath(g,ofs,done,OV_BLUE,7*u);const[x,y]=ofs([k.lat,k.lon]);g.fillStyle="#fff";g.beginPath();g.arc(x,y,11*u,0,7);g.fill();g.fillStyle=OV_BLUE;g.beginPath();g.arc(x,y,7*u,0,7);g.fill()}}
-  let ty=36*u;
+  if(on("g"))K.drawGMeter(g,L.g.x,L.g.y,L.g.w,u,f.gx,f.gy,OV_SKIN);
+  if(on("elev")&&ovProf(tl))K.drawElevationPanel(g,L.e.x,L.e.y,L.e.w,L.e.h,u,ovProf(tl),f.alt,f.t,f.units,OV_SKIN);
+  if(on("map")&&box&&ovProj(tl)){const bw=260*u;K.drawRoutePanel(g,W-m-bw,m,bw,bw,u,ovProj(tl),inDrive?f.t:-1,OV_SKIN)}
+  let ty=m;
   if(on("title")){g.fillStyle="#fff";g.shadowColor="rgba(0,0,0,.6)";g.shadowBlur=8*u;
     g.font=`700 ${44*u}px "UnifrakturCook",serif`;g.fillText("Dragon Drive",40*u,78*u);
     g.font=`600 ${40*u}px ${F}`;g.fillText(fmtElapsed(f.el),40*u,124*u);g.shadowBlur=0;ty=150*u}
-  if(on("compass")){const x=36*u,h=76*u,w=150*u;ovPanel(g,x,ty,w,h,18*u);const cx=x+40*u,cy=ty+h/2;
-    g.strokeStyle="rgba(255,255,255,.35)";g.lineWidth=3*u;g.beginPath();g.arc(cx,cy,24*u,0,7);g.stroke();
-    if(f.hd!=null){g.save();g.translate(cx,cy);g.rotate(f.hd*Math.PI/180);g.beginPath();g.moveTo(0,-20*u);g.lineTo(11*u,12*u);g.lineTo(0,6*u);g.lineTo(-11*u,12*u);g.closePath();g.fillStyle="#fff";g.fill();g.restore()}
-    g.fillStyle="#fff";g.textBaseline="middle";g.font=`700 ${38*u}px ${F}`;g.fillText(f.hd==null?"--":compassPoint(f.hd),x+76*u,cy+2*u);g.textBaseline="alphabetic"}
+  if(on("compass"))K.drawCompassBadge(g,m,ty,u,f.hd,OV_SKIN);
   const r=on("runs")&&ovRun(tl,f.t);
   if(r){const live=f.t<r.at+r.t,txt=`${r.label}  ${live?(f.t-r.at).toFixed(1):r.t.toFixed(2)} s${!live&&r.best?"  ★":""}`;g.font=`700 ${54*u}px ${F}`;const tw=g.measureText(txt).width+60*u;
     g.fillStyle=live?"rgba(10,14,13,.7)":"#f2a93b";roundRect(g,(W-tw)/2,36*u,tw,84*u,42*u);g.fill();g.fillStyle=live?"#fff":"#111";g.textAlign="center";g.fillText(txt,W/2,96*u);g.textAlign="left"}
 }
-// Returns the width it used so elevation can avoid it.
-function drawSpeedStd(g,f){
-  const{H,u,st}=f,F=OV_F,text=String(Math.round(f.sp)),unit=sLabel(),frac=Math.min(1,Math.max(0,f.sp/f.dialMax));
-  if(st.speed==="ring"){const r=120*u,cx=60*u+r,cy=H-60*u-r;
-    g.beginPath();g.arc(cx,cy,r+18*u,0,7);g.fillStyle=OV_PANEL;g.fill();
-    g.lineCap="round";g.lineWidth=14*u;g.beginPath();g.arc(cx,cy,r,Math.PI*.75,Math.PI*2.25);g.strokeStyle="rgba(255,255,255,.18)";g.stroke();
-    if(frac>0){g.beginPath();g.arc(cx,cy,r,Math.PI*.75,Math.PI*.75+Math.PI*1.5*frac);g.strokeStyle=OV_BLUE;g.stroke()}
-    g.lineCap="butt";g.fillStyle="#fff";g.textAlign="center";g.font=`700 ${96*u}px ${F}`;g.fillText(text,cx,cy+28*u);
-    g.font=`600 ${28*u}px ${F}`;g.fillStyle="rgba(255,255,255,.75)";g.fillText(unit.toUpperCase(),cx,cy+66*u);g.textAlign="left";return 2*r+78*u-36*u}
-  if(st.speed==="needle"){const r=128*u,cx=(42+138)*u,cy=H-(42+138)*u,ang=x=>Math.PI*.75+Math.PI*1.5*x;
-    g.beginPath();g.arc(cx,cy,r+10*u,0,7);g.fillStyle=OV_PANEL;g.fill();g.lineWidth=3*u;g.strokeStyle="rgba(255,255,255,.35)";g.stroke();
-    const major=f.dialMax<=160?20:40,minor=major/2;g.textAlign="center";g.textBaseline="middle";g.font=`600 ${22*u}px ${F}`;
-    for(let v=0;v<=f.dialMax+1e-6;v+=minor){const a=ang(v/f.dialMax),isM=Math.abs(v/major-Math.round(v/major))<1e-6,o=r-6*u,i=o-(isM?18:9)*u;
-      g.beginPath();g.moveTo(cx+Math.cos(a)*i,cy+Math.sin(a)*i);g.lineTo(cx+Math.cos(a)*o,cy+Math.sin(a)*o);g.lineWidth=(isM?4:2)*u;g.strokeStyle=isM?"#fff":"rgba(255,255,255,.55)";g.stroke();
-      if(isM){const lr=r-42*u;g.fillStyle="rgba(255,255,255,.85)";g.fillText(String(v),cx+Math.cos(a)*lr,cy+Math.sin(a)*lr)}}
-    g.textBaseline="alphabetic";g.fillStyle="#fff";g.font=`700 ${44*u}px ${F}`;g.fillText(text,cx,cy+84*u);g.fillStyle="rgba(255,255,255,.7)";g.font=`600 ${18*u}px ${F}`;g.fillText(unit.toUpperCase(),cx,cy+106*u);
-    const a=ang(frac),tip=r-14*u,tail=18*u,half=5*u,nx=Math.cos(a),ny=Math.sin(a);
-    g.beginPath();g.moveTo(cx+nx*tip,cy+ny*tip);g.lineTo(cx-ny*half-nx*tail,cy+nx*half-ny*tail);g.lineTo(cx+ny*half-nx*tail,cy-nx*half-ny*tail);g.closePath();g.fillStyle=OV_BLUE;g.fill();
-    g.beginPath();g.arc(cx,cy,11*u,0,7);g.fillStyle="#1b1e24";g.fill();g.lineWidth=3*u;g.strokeStyle=OV_BLUE;g.stroke();g.textAlign="left";return 276*u+6*u}
-  if(st.speed==="digital"){const w=276*u,h=156*u,x=36*u,y=H-36*u-h,pad=22*u;ovPanel(g,x,y,w,h,16*u);
-    g.textAlign="right";g.fillStyle="#fff";g.font=`700 ${110*u}px ${F}`;const nr=x+w-92*u;g.fillText(text,nr,y+104*u);
-    g.textAlign="left";g.fillStyle=OV_BLUE;g.font=`700 ${28*u}px ${F}`;g.fillText(unit.toUpperCase(),nr+12*u,y+104*u);
-    const segs=20,gap=4*u,by=y+h-pad-14*u,sw=(w-pad*2-gap*(segs-1))/segs,lit=Math.round(frac*segs);
-    for(let i=0;i<segs;i++){const p=i/segs;g.fillStyle=i<lit?(p<.6?"#3ddc84":p<.85?"#ffb020":"#ff4d3d"):"rgba(255,255,255,.14)";g.fillRect(x+pad+i*(sw+gap),by,sw,14*u)}
-    return w}
-  // bar: big number with a bar that fills towards the drive's top speed
-  g.font=`700 ${150*u}px ${F}`;const wide=g.measureText("188").width;g.font=`600 ${42*u}px ${F}`;const pw=Math.max(330*u,wide+g.measureText(unit).width+70*u);
-  ovPanel(g,36*u,H-236*u,pw,200*u,22*u);
-  g.fillStyle="#fff";g.font=`700 ${150*u}px ${F}`;g.fillText(text,62*u,H-80*u);
-  const sw=g.measureText(text).width;g.fillStyle="#9fb0a9";g.font=`600 ${42*u}px ${F}`;g.fillText(unit,70*u+sw,H-80*u);
-  const bw=pw-52*u;g.fillStyle="rgba(255,255,255,.15)";g.fillRect(62*u,H-66*u,bw,10*u);g.fillStyle=OV_BLUE;g.fillRect(62*u,H-66*u,bw*Math.min(1,f.sp/f.top),10*u);
-  return pw;
-}
-function elevGeom(f,e){const{u,tl}=f,p=tl.elev,pad=20*u,gx=e.x+pad,gw=e.w-pad*2,gy=e.y+68*u,gh=e.h-68*u-pad,range=Math.max(p.max-p.min,30),mid=(p.max+p.min)/2,t0=p.pts[0][0],t1=p.pts[p.pts.length-1][0];
-  return{p,pad,gx,gw,gy,gh,t0,t1,X:tt=>gx+(tt-t0)/Math.max(t1-t0,1e-6)*gw,Y:a=>gy+gh/2-(a-mid)/range*gh}}
-function drawElevStd(g,f,e){
-  const{u}=f,G=elevGeom(f,e),F=OV_F;ovPanel(g,e.x,e.y,e.w,e.h,18*u);
-  const val=f.alt==null?"--":Math.round(fAlt(f.alt)).toLocaleString("en-US");
-  g.fillStyle="#fff";g.font=`700 ${46*u}px ${F}`;g.fillText(val,e.x+G.pad,e.y+54*u);const vw=g.measureText(val).width;
-  g.font=`600 ${24*u}px ${F}`;g.fillStyle="rgba(255,255,255,.75)";g.fillText(aLabel().toUpperCase(),e.x+G.pad+vw+8*u,e.y+54*u);
-  g.textAlign="right";g.fillText("ELEVATION",e.x+e.w-G.pad,e.y+50*u);g.textAlign="left";
-  g.beginPath();g.moveTo(G.gx,G.gy+G.gh);for(const[tt,a]of G.p.pts)g.lineTo(G.X(tt),G.Y(a));g.lineTo(G.gx+G.gw,G.gy+G.gh);g.closePath();g.fillStyle="rgba(255,255,255,.22)";g.fill();
-  if(f.alt!=null){const cx=G.X(Math.min(Math.max(f.t,G.t0),G.t1));g.strokeStyle="rgba(255,255,255,.6)";g.lineWidth=2*u;g.beginPath();g.moveTo(cx,G.gy);g.lineTo(cx,G.gy+G.gh);g.stroke();
-    g.beginPath();g.arc(cx,G.Y(f.alt),7*u,0,7);g.fillStyle=OV_BLUE;g.fill()}
-}
 
-/* ---- Retro HUD look: neon outlines, scanlines, segmented gauges and a heading tape ---- */
-const RX={display:'Orbitron,"Share Tech Mono",ui-monospace,monospace',mono:'"Share Tech Mono",ui-monospace,Menlo,monospace',cyan:"#2ef2ff",magenta:"#ff3df2",amber:"#ffc53d",green:"#3dff9a",red:"#ff3d5a",dim:"rgba(46,242,255,.16)",panel:"rgba(8,4,24,.62)"};
-const rGlow=(g,c,b)=>{g.shadowColor=c;g.shadowBlur=b},rNoGlow=g=>{g.shadowBlur=0;g.shadowColor="transparent"};
-function rChamfer(g,x,y,w,h,c){g.beginPath();g.moveTo(x+c,y);g.lineTo(x+w,y);g.lineTo(x+w,y+h-c);g.lineTo(x+w-c,y+h);g.lineTo(x,y+h);g.lineTo(x,y+c);g.closePath()}
-function rMix(a,b,f){const p=(s,i)=>parseInt(s.slice(i,i+2),16),ch=i=>Math.round(p(a,i)+(p(b,i)-p(a,i))*f);return `rgb(${ch(1)},${ch(3)},${ch(5)})`}
-function hudPanel(g,u,x,y,w,h,label){
-  const c=16*u;g.save();rChamfer(g,x,y,w,h,c);g.fillStyle=RX.panel;g.fill();
-  g.save();g.clip();g.fillStyle="rgba(46,242,255,.06)";for(let yy=y;yy<y+h;yy+=4*u)g.fillRect(x,yy,w,1.5*u);g.restore();
-  rGlow(g,RX.cyan,10*u);g.strokeStyle="rgba(46,242,255,.75)";g.lineWidth=2*u;rChamfer(g,x,y,w,h,c);g.stroke();
-  const k=14*u;g.strokeStyle=RX.cyan;g.lineWidth=4*u;g.beginPath();g.moveTo(x+w-k,y);g.lineTo(x+w,y);g.lineTo(x+w,y+k);g.moveTo(x,y+h-k);g.lineTo(x,y+h);g.lineTo(x+k,y+h);g.stroke();rNoGlow(g);
-  if(label){g.font=`400 ${14*u}px ${RX.mono}`;const tw=g.measureText(label).width,th=18*u,tx=x+c,ty=y-th;
-    g.beginPath();g.moveTo(tx,ty+th);g.lineTo(tx+th*.6,ty);g.lineTo(tx+tw+24*u,ty);g.lineTo(tx+tw+24*u+th*.6,ty+th);g.closePath();g.fillStyle=RX.cyan;g.fill();
-    g.fillStyle="#08041a";g.textAlign="left";g.textBaseline="middle";g.fillText(label,tx+12*u+th*.3,ty+th/2+u)}
-  g.restore();
-}
+/* ---- Retro HUD look: the module's retro widgets, plus Dragon Drive's title and timed-run panels in the same style ---- */
 function drawRetro(g,f){
-  const{W,H,u,on,tl,k,box,inDrive}=f,m=36*u;
+  const K=OVK,RX=K.RETRO,{W,H,u,on,tl,box,inDrive}=f,m=36*u;
   let speedW=0;
-  if(on("speed")){const size=276*u,x=m,y=H-m-size;speedW=size;hudPanel(g,u,x,y,size,size,"VELOCITY");
-    const cx=x+size/2,cy=y+size/2+4*u,st=Math.PI*.75,sw=Math.PI*1.5,frac=Math.min(1,Math.max(0,f.sp/f.dialMax)),ro=116*u;
-    for(let v=0;v<=f.dialMax+1e-6;v+=10){const a=st+sw*(v/f.dialMax),maj=v%20===0,r0=ro-(maj?8:4)*u;
-      g.beginPath();g.moveTo(cx+Math.cos(a)*r0,cy+Math.sin(a)*r0);g.lineTo(cx+Math.cos(a)*ro,cy+Math.sin(a)*ro);g.strokeStyle=maj?"rgba(46,242,255,.8)":"rgba(46,242,255,.4)";g.lineWidth=(maj?2.5:1.5)*u;g.stroke()}
-    const segs=28,r1=102*u,r2=80*u,gap=.02,lit=Math.round(frac*segs);
-    for(let i=0;i<segs;i++){const a0=st+sw*i/segs+gap,a1=st+sw*(i+1)/segs-gap;g.beginPath();g.arc(cx,cy,r1,a0,a1);g.arc(cx,cy,r2,a1,a0,true);g.closePath();
-      const p=i/(segs-1);if(i<lit){const c=p<.85?rMix(RX.cyan,RX.magenta,p/.85):RX.red;g.fillStyle=c;rGlow(g,c,12*u);g.fill();rNoGlow(g)}else{g.fillStyle=RX.dim;g.fill()}}
-    g.textAlign="center";g.font=`900 ${70*u}px ${RX.display}`;const gr=g.createLinearGradient(0,cy-40*u,0,cy+24*u);gr.addColorStop(0,"#fff6c2");gr.addColorStop(.45,RX.amber);gr.addColorStop(1,RX.magenta);
-    rGlow(g,RX.magenta,18*u);g.fillStyle=gr;g.fillText(String(Math.round(f.sp)),cx,cy+24*u);rNoGlow(g);
-    g.font=`400 ${22*u}px ${RX.mono}`;g.fillStyle=RX.cyan;rGlow(g,RX.cyan,8*u);g.fillText(sLabel().toUpperCase(),cx,cy+100*u);rNoGlow(g);g.textAlign="left"}
+  if(on("speed")){K.drawRetroSpeedGauge(g,m,H-m,u,f.sp,f.dialMax,sLabel().toUpperCase());speedW=K.GAUGE_BOX*u}
   const L=ovLayout(f,speedW);
-  if(on("g")){const b=L.g;hudPanel(g,u,b.x,b.y,b.w,b.h,"G-FORCE");const cx=b.x+b.w/2,cy=b.y+b.h/2-8*u,R=78*u;
-    g.strokeStyle="rgba(46,242,255,.35)";g.lineWidth=1.5*u;for(const r of [.5,1]){g.beginPath();g.arc(cx,cy,R*r,0,7);g.stroke()}
-    g.beginPath();g.moveTo(cx-R,cy);g.lineTo(cx+R,cy);g.moveTo(cx,cy-R);g.lineTo(cx,cy+R);g.stroke();
-    const gm=Math.hypot(f.gx,f.gy),cl=Math.min(1,1.2/Math.max(gm,1e-6)),x=cx+f.gx*cl*R/1.2,y=cy-f.gy*cl*R/1.2;
-    g.strokeStyle=RX.amber;rGlow(g,RX.amber,10*u);g.lineWidth=2.5*u;g.beginPath();g.arc(x,y,10*u,0,7);g.stroke();g.fillStyle="#fff";g.beginPath();g.arc(x,y,3.5*u,0,7);g.fill();rNoGlow(g);
-    g.textAlign="center";g.font=`700 ${24*u}px ${RX.display}`;g.fillStyle="#fff";rGlow(g,RX.cyan,10*u);g.fillText(gm.toFixed(2)+" G",cx,b.y+b.h-14*u);rNoGlow(g);g.textAlign="left"}
-  if(on("elev")&&tl.elev){const e=L.e,G=elevGeom(f,e);hudPanel(g,u,e.x,e.y,e.w,e.h,"ALTITUDE");
-    const val=f.alt==null?"----":String(Math.round(fAlt(f.alt)));g.font=`700 ${36*u}px ${RX.display}`;g.fillStyle="#fff";rGlow(g,RX.cyan,12*u);g.fillText(val,e.x+G.pad,e.y+52*u);rNoGlow(g);
-    const vw=g.measureText(val).width;g.font=`400 ${20*u}px ${RX.mono}`;g.fillStyle=RX.cyan;g.fillText(aLabel().toUpperCase(),e.x+G.pad+vw+10*u,e.y+52*u);
-    const nowX=G.X(Math.min(Math.max(f.t,G.t0),G.t1)),started=f.alt!=null;
-    const area=()=>{g.beginPath();g.moveTo(G.gx,G.gy+G.gh);for(const[tt,a]of G.p.pts)g.lineTo(G.X(tt),G.Y(a));g.lineTo(G.gx+G.gw,G.gy+G.gh);g.closePath()};
-    g.save();area();g.clip();g.lineWidth=1.5*u;for(let hx=G.gx;hx<=G.gx+G.gw;hx+=6*u){g.strokeStyle=started&&hx<=nowX?"rgba(255,61,242,.55)":"rgba(46,242,255,.35)";g.beginPath();g.moveTo(hx,G.gy);g.lineTo(hx,G.gy+G.gh);g.stroke()}g.restore();
-    g.strokeStyle=RX.cyan;g.lineWidth=2*u;g.lineJoin="round";rGlow(g,RX.cyan,8*u);g.beginPath();G.p.pts.forEach(([tt,a],i)=>i?g.lineTo(G.X(tt),G.Y(a)):g.moveTo(G.X(tt),G.Y(a)));g.stroke();rNoGlow(g);
-    if(started){const my=G.Y(f.alt),d=7*u;g.strokeStyle=RX.amber;g.lineWidth=2*u;g.setLineDash([4*u,4*u]);g.beginPath();g.moveTo(nowX,G.gy);g.lineTo(nowX,G.gy+G.gh);g.stroke();g.setLineDash([]);
-      g.fillStyle=RX.amber;rGlow(g,RX.amber,10*u);g.beginPath();g.moveTo(nowX,my-d);g.lineTo(nowX+d,my);g.lineTo(nowX,my+d);g.lineTo(nowX-d,my);g.closePath();g.fill();rNoGlow(g)}}
-  if(on("map")&&box){const bw=260*u,bx=W-m-bw,by=m;hudPanel(g,u,bx,by,bw,bw,"NAV");
-    g.save();rChamfer(g,bx,by,bw,bw,16*u);g.clip();g.strokeStyle="rgba(46,242,255,.12)";g.lineWidth=u;g.beginPath();for(let x=bx+30*u;x<bx+bw;x+=30*u){g.moveTo(x,by);g.lineTo(x,by+bw)}for(let y=by+30*u;y<by+bw;y+=30*u){g.moveTo(bx,y);g.lineTo(bx+bw,y)}g.stroke();g.restore();
-    const ofs=p=>{const[a,b]=box.P(p);return[bx+a*u,by+b*u]};strokePath(g,ofs,tl.d.pts,"rgba(46,242,255,.45)",3*u);
-    if(inDrive){const done=tl.d.pts.slice(0,k.i+1).concat([[k.lat,k.lon]]);rGlow(g,RX.magenta,12*u);strokePath(g,ofs,done,RX.magenta,4*u);
-      const[x,y]=ofs([k.lat,k.lon]),r=(12+3*Math.sin(f.t*Math.PI*2))*u;g.strokeStyle=RX.amber;rGlow(g,RX.amber,10*u);g.lineWidth=2.5*u;g.beginPath();g.arc(x,y,r,0,7);
-      for(const[ax,ay]of[[1,0],[-1,0],[0,1],[0,-1]]){g.moveTo(x+ax*(r+3*u),y+ay*(r+3*u));g.lineTo(x+ax*(r+11*u),y+ay*(r+11*u))}g.stroke();g.fillStyle="#fff";g.beginPath();g.arc(x,y,3.5*u,0,7);g.fill();rNoGlow(g)}}
+  if(on("g"))K.drawRetroGMeter(g,L.g.x,L.g.y,L.g.w,u,f.gx,f.gy);
+  if(on("elev")&&ovProf(tl))K.drawRetroElevationPanel(g,L.e.x,L.e.y,L.e.w,L.e.h,u,ovProf(tl),f.alt,f.t,f.units);
+  if(on("map")&&box&&ovProj(tl)){const bw=260*u;K.drawRetroRoutePanel(g,W-m-bw,m,bw,bw,u,ovProj(tl),inDrive?f.t:-1)}
   let tx=m;const ty=m+18*u,th=84*u;
-  if(on("title")){const w=230*u;hudPanel(g,u,tx,ty,w,th,"DRAGON DRIVE");g.font=`700 ${34*u}px ${RX.display}`;g.fillStyle="#fff";rGlow(g,RX.cyan,12*u);g.textBaseline="middle";
-    g.fillText(fmtElapsed(f.el),tx+22*u,ty+th/2+2*u);g.textBaseline="alphabetic";rNoGlow(g);tx+=w+20*u}
-  if(on("compass")){const w=340*u,cx=tx+w/2;hudPanel(g,u,tx,ty,w,th,"HEADING");
-    if(f.hd!=null){const span=50,ppd=(w/2-22*u)/span;g.save();rChamfer(g,tx,ty,w,th,16*u);g.clip();g.textAlign="center";g.font=`400 ${16*u}px ${RX.mono}`;
-      for(let d=Math.ceil((f.hd-span)/5)*5;d<=f.hd+span;d+=5){const off=d-f.hd,x=cx+off*ppd,maj=d%30===0,mid=!maj&&d%15===0;g.globalAlpha=Math.max(0,1-(Math.abs(off)/span)**2);
-        g.strokeStyle=RX.cyan;g.lineWidth=(maj?2.5:1.5)*u;g.beginPath();g.moveTo(x,ty+12*u);g.lineTo(x,ty+12*u+(maj?14:mid?9:5)*u);g.stroke();
-        if(maj){const nn=((d%360)+360)%360,card=["N","E","S","W"][nn/90];g.fillStyle=card?RX.amber:RX.cyan;g.fillText(nn%90===0?card:String(nn).padStart(3,"0"),x,ty+46*u)}}
-      g.restore()}
-    g.fillStyle=RX.magenta;rGlow(g,RX.magenta,8*u);g.beginPath();g.moveTo(cx-7*u,ty+4*u);g.lineTo(cx+7*u,ty+4*u);g.lineTo(cx,ty+14*u);g.closePath();g.fill();
-    const val=f.hd==null?"---":`${String(Math.round(f.hd)%360).padStart(3,"0")} ${compassPoint(f.hd)}`;g.font=`700 ${20*u}px ${RX.display}`;const bw=g.measureText(val).width+24*u,bh=28*u,bxl=cx-bw/2,byt=ty+th-bh-6*u;
-    g.fillStyle="rgba(8,4,24,.9)";g.fillRect(bxl,byt,bw,bh);g.strokeStyle=RX.magenta;g.lineWidth=2*u;g.strokeRect(bxl,byt,bw,bh);g.fillStyle="#fff";g.textAlign="center";g.textBaseline="middle";g.fillText(val,cx,byt+bh/2+u);
-    g.textBaseline="alphabetic";g.textAlign="left";rNoGlow(g)}
+  if(on("title")){const w=230*u;K.hudPanel(g,u,tx,ty,w,th,"DRAGON DRIVE");g.font=`700 ${34*u}px ${RX.display}`;g.fillStyle="#fff";K.glow(g,RX.cyan,12*u);g.textBaseline="middle";
+    g.fillText(fmtElapsed(f.el),tx+22*u,ty+th/2+2*u);g.textBaseline="alphabetic";K.noGlow(g);tx+=w+20*u}
+  if(on("compass"))K.drawRetroHeading(g,tx,ty,340*u,th,u,f.hd);
   const r=on("runs")&&ovRun(tl,f.t);
   if(r){const live=f.t<r.at+r.t,txt=`${r.label.toUpperCase()}  ${live?(f.t-r.at).toFixed(1):r.t.toFixed(2)} S${!live&&r.best?"  ★":""}`;g.font=`700 ${40*u}px ${RX.display}`;
-    const tw=g.measureText(txt).width+60*u,bh=72*u,bx=(W-tw)/2,by=on("title")||on("compass")?ty+th+40*u:m+18*u;hudPanel(g,u,bx,by,tw,bh,live?"TIMED RUN":"COMPLETE");
-    g.fillStyle=live?"#fff":RX.amber;rGlow(g,live?RX.cyan:RX.amber,14*u);g.textAlign="center";g.textBaseline="middle";g.fillText(txt,W/2,by+bh/2+2*u);g.textBaseline="alphabetic";g.textAlign="left";rNoGlow(g)}
+    const tw=g.measureText(txt).width+60*u,bh=72*u,bx=(W-tw)/2,by=on("title")||on("compass")?ty+th+40*u:m+18*u;K.hudPanel(g,u,bx,by,tw,bh,live?"TIMED RUN":"COMPLETE");
+    g.fillStyle=live?"#fff":RX.amber;K.glow(g,live?RX.cyan:RX.amber,14*u);g.textAlign="center";g.textBaseline="middle";g.fillText(txt,W/2,by+bh/2+2*u);g.textBaseline="alphabetic";g.textAlign="left";K.noGlow(g)}
 }
-function loadOverlayFonts(){try{return Promise.all(['700 44px "UnifrakturCook"','700 16px "Barlow Condensed"','700 16px Orbitron','900 16px Orbitron','400 16px "Share Tech Mono"'].map(x=>document.fonts.load(x))).catch(()=>{})}catch(e){return Promise.resolve()}}
+function loadOverlayFonts(){const kit=ovKit().catch(()=>toast("The video widgets couldn't load."));
+  let fonts;try{fonts=Promise.all(['700 44px "UnifrakturCook"','700 16px "Barlow Condensed"','600 16px "Barlow Condensed"','700 16px Orbitron','900 16px Orbitron','400 16px "Share Tech Mono"'].map(x=>document.fonts.load(x))).catch(()=>{})}catch(e){fonts=Promise.resolve()}
+  return Promise.all([kit,fonts])}
 
 /* ---- export ---- */
 // Frame-accurate export: decodes every frame, draws the overlay and re-encodes to MP4 (audio copied through).
