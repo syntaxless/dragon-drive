@@ -718,13 +718,13 @@ const Social=(()=>{
     if(!ok())return;const u=Sync.user;
     try{
       if(SOC.me===undefined)await loadMe();if(!SOC.me){SOC.loaded=true;return}
-      try{SOC.blocked=new Set((await J("/rest/v1/blocks?select=blocked&blocker=eq."+u.uid)).map(x=>x.blocked))}catch(e){} // needs safety.sql
+      SOC.blocked=new Set((await J("/rest/v1/blocks?select=blocked&blocker=eq."+u.uid)).map(x=>x.blocked));
       const f=await J("/rest/v1/follows?select=followee&follower=eq."+u.uid);SOC.following=new Set(f.map(x=>x.followee));
       const ids=[...SOC.following];
       if(ids.length){addProfiles(await J("/rest/v1/profiles?select=*&id="+inList(ids)));SOC.drives=split(await J("/rest/v1/drives?select=*&user_id="+inList(ids)+"&order=start.desc&limit=60")).map(toLocal)}else SOC.drives=[];
-      try{split(await J("/rest/v1/drives?select=*&kind=eq.dyno&user_id=eq."+u.uid+"&order=start.desc&limit=20"))}catch(e){} // your own dyno runs; needs dyno.sql
+      split(await J("/rest/v1/drives?select=*&kind=eq.dyno&user_id=eq."+u.uid+"&order=start.desc&limit=20")); // your own dyno runs
       try{const ps=await J("/rest/v1/drives?select=*&kind=eq.post&order=start.desc&limit=20");const pu=[...new Set(ps.map(x=>x.user_id))].filter(id=>!SOC.profiles.has(id));if(pu.length)addProfiles(await J("/rest/v1/profiles?select=*&id="+inList(pu)));split(ps)}catch(e){}
-      if(ids.length)try{const rs=await J("/rest/v1/routes?select=*&user_id="+inList(ids)+"&order=created_at.desc&limit=30");SOC.routes=new Map(rs.map(r=>[r.id,toRoute(r)]))}catch(e){}
+      if(ids.length){const rs=await J("/rest/v1/routes?select=*&user_id="+inList(ids)+"&order=created_at.desc&limit=30");SOC.routes=new Map(rs.map(r=>[r.id,toRoute(r)]))}
       await loadReactions([...SOC.posts.keys(),...SOC.drives.map(d=>d.id),...Object.keys(S.pub||{})]);
       SOC.loaded=true;
       if(current==="feed"&&!(SHEET&&!$("#sheet").hidden))rerender();
@@ -764,10 +764,7 @@ const Social=(()=>{
         rows.push({user_id:u.uid,name:n,photo_url:url,pos:pos++,about:(info.about||"").slice(0,2000),photos:extra,dyno:pubDynoOf(info)})}
       S.settings.garage=G;
       await J("/rest/v1/vehicles?user_id=eq."+u.uid,{method:"DELETE"});
-      // vehicle pages need vehicle-pages.sql and shared dyno numbers vehicle-dyno.sql; until they're run, publish what the table takes
-      const post=b=>J("/rest/v1/vehicles",{method:"POST",headers:{Prefer:"return=minimal"},body:JSON.stringify(b)});
-      const missing=e=>e.code==="PGRST204"||/column/i.test(e.message||"");
-      if(rows.length)await post(rows).catch(e=>{if(!missing(e))throw e;return post(rows.map(({dyno,...r})=>r)).catch(e2=>{if(!missing(e2))throw e2;return post(rows.map(({about,photos,dyno,...r})=>r))})});
+      if(rows.length)await J("/rest/v1/vehicles",{method:"POST",headers:{Prefer:"return=minimal"},body:JSON.stringify(rows)});
       S.pubGarage=JSON.stringify(S.settings.vehicles.map(n=>[n,G[n]||{}]));changed=true}
     for(const d of S.drives.filter(isReal)){
       const want=(d.vis||S.settings.defaultVis||"followers")!=="private",was=S.pub[d.id];
@@ -778,11 +775,11 @@ const Social=(()=>{
       if(d.photo){const b=await photos.get(d.id);if(b)await Sync.api("/storage/v1/object/"+path,{method:"POST",headers:{"Content-Type":b.type||"image/jpeg","x-upsert":"true"},body:b})}
       else if(was)await Sync.api("/storage/v1/object/drive-photos",{method:"DELETE",headers:{"Content-Type":"application/json"},body:JSON.stringify({prefixes:[u.uid+"/"+d.id]})}).catch(()=>{});
       S.pub[d.id]=g;changed=true}
-    // planned routes (need routes.sql; skipped quietly until it's run)
-    try{S.pubR=S.pubR||{};for(const r of S.routes||[]){const want=(r.vis||"public")!=="private",was=S.pubR[r.id],g=JSON.stringify([r.title,r.vis,r.updated]);
+    // planned routes
+    S.pubR=S.pubR||{};for(const r of S.routes||[]){const want=(r.vis||"public")!=="private",was=S.pubR[r.id],g=JSON.stringify([r.title,r.vis,r.updated]);
         if(!want){if(was){await J("/rest/v1/routes?id=eq."+encodeURIComponent(r.id),{method:"DELETE"});delete S.pubR[r.id];changed=true}continue}if(was===g)continue;
         await J("/rest/v1/routes",{method:"POST",headers:{Prefer:"resolution=merge-duplicates,return=minimal"},body:JSON.stringify({id:r.id,user_id:u.uid,title:r.title,pts:r.pts.map(p=>[r5(p[0]),r5(p[1])]),dist:r.dist,mode:r.mode,visibility:r.vis||"public",updated_at:new Date().toISOString()})});S.pubR[r.id]=g;changed=true}
-      for(const id of Object.keys(S.pubR))if(!(S.routes||[]).some(r=>r.id===id)){await J("/rest/v1/routes?id=eq."+encodeURIComponent(id),{method:"DELETE"});delete S.pubR[id];changed=true}}catch(e){}
+      for(const id of Object.keys(S.pubR))if(!(S.routes||[]).some(r=>r.id===id)){await J("/rest/v1/routes?id=eq."+encodeURIComponent(id),{method:"DELETE"});delete S.pubR[id];changed=true}
     for(const id of Object.keys(S.pub))if(!S.drives.some(d=>d.id===id)){await J("/rest/v1/drives?id=eq."+encodeURIComponent(id),{method:"DELETE"});delete S.pub[id];changed=true}
     if(changed){mem=S;try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
   }
@@ -795,8 +792,7 @@ const Social=(()=>{
     async claim(handle){handle=handle.toLowerCase();const u=Sync.user;
       const body={id:u.uid,handle,name:(S.settings.name||"").slice(0,40),terms_at:new Date().toISOString()};
       const post=b=>J("/rest/v1/profiles",{method:"POST",headers:{Prefer:"return=representation"},body:JSON.stringify(b)});
-      // terms_at comes from safety.sql; until it's run, create the profile without it
-      await post(body).catch(e=>{if(e.code==="PGRST204"||/terms_at/.test(e.message)){delete body.terms_at;return post(body)}throw e}).then(r=>{SOC.me=r[0]}).catch(e=>{if(/reserved/i.test(e.message))throw new Error("That handle is reserved. Try another.");if(e.code==="23505"||e.status===409)throw new Error("That handle is taken. Try another.");throw e});
+      await post(body).then(r=>{SOC.me=r[0]}).catch(e=>{if(/reserved/i.test(e.message))throw new Error("That handle is reserved. Try another.");if(e.code==="23505"||e.status===409)throw new Error("That handle is taken. Try another.");throw e});
       addProfiles([SOC.me]);S.pubAvatar="";await push();await refresh()},
     async toggleKudos(id){const e=SOC.kudos.get(id)||{n:0,mine:false};const u=Sync.user;
       if(e.mine){await J("/rest/v1/kudos?drive_id=eq."+encodeURIComponent(id)+"&user_id=eq."+u.uid,{method:"DELETE"});e.n--;e.mine=false}
@@ -835,7 +831,7 @@ const Social=(()=>{
     async report(r){await J("/rest/v1/reports",{method:"POST",headers:{Prefer:"return=minimal"},body:JSON.stringify({...r,reporter:Sync.user.uid})})},
     // Storage files can't be removed from SQL, so delete them through the Storage API, then the account.
     async deleteAccount(){const u=Sync.user;
-      await J("/rest/v1/rpc/delete_account",{method:"POST",body:JSON.stringify({dry_run:true})}); // fails early if safety.sql isn't installed
+      await J("/rest/v1/rpc/delete_account",{method:"POST",body:JSON.stringify({dry_run:true})}); // fails before any photo is removed if the account can't be deleted
       for(const b of ["photos","avatars","drive-photos"])for(let i=0;i<20;i++){
         const l=await J("/storage/v1/object/list/"+b,{method:"POST",body:JSON.stringify({prefix:u.uid,limit:1000,offset:0})}).catch(()=>[]);
         const names=(l||[]).filter(x=>x&&x.id).map(x=>u.uid+"/"+x.name);if(!names.length)break;
@@ -1254,11 +1250,11 @@ function viewFeed(){
   fillPhotos();paintPlans();
   if(canPost)fillAdminStats();
   const af=$("#ann-form");if(af)af.onsubmit=async e=>{e.preventDefault();const v=$("#ann-in").value.trim();if(!v)return;const bt=af.querySelector("button");bt.disabled=true;
-    try{await Social.announce(v);toast("Announcement posted");viewFeed()}catch(err){toast(/column|kind|PGRST/i.test(err.message)?"Run announcements.sql in Supabase first":err.message);bt.disabled=false}};
+    try{await Social.announce(v);toast("Announcement posted");viewFeed()}catch(err){toast(err.message);bt.disabled=false}};
 }
 // Only verified accounts (Burnout) can call app_stats; it reads every account's totals server side.
 async function fillAdminStats(){const el=$("#adm-stats");if(!el)return;let x;
-  try{x=await Social.stats()}catch(e){if(el.isConnected)el.querySelector("p").textContent=/app_stats|PGRST|404/i.test(e.message+e.status)?"Run stats-dashboard.sql in Supabase to turn this on.":"Couldn't load stats: "+e.message;return}
+  try{x=await Social.stats()}catch(e){if(el.isConnected)el.querySelector("p").textContent="Couldn't load stats: "+e.message;return}
   if(!el.isConnected||!x)return;const n=v=>Number(v||0).toLocaleString();
   el.innerHTML=`<div class="row"><h3 style="margin:0">Dragon Drive stats</h3><span class="spacer"></span><span class="muted small">Only you can see this</span></div>
   <div class="detail-stats" style="margin-top:10px;border:0;padding:0;background:none">${statBlock("Accounts",n(x.accounts))}${statBlock("New this week",n(x.new7))}${statBlock("Signed in this week",n(x.signin7))}

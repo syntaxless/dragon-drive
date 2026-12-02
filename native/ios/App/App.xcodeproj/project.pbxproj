@@ -555,8 +555,8 @@
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/syntaxless/turboloser-kit";
 			requirement = {
-				branch = main;
-				kind = branch;
+				kind = revision;
+				revision = 2d06f3c88f4865990b60a147bf10bafbde4c727e;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */

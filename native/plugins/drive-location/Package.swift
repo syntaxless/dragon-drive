@@ -12,7 +12,7 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/ionic-team/capacitor-swift-pm.git", from: "8.0.0"),
         // The same requirement as the app target's (App.xcodeproj), so Xcode resolves one copy.
-        .package(url: "https://github.com/syntaxless/turboloser-kit", branch: "main")
+        .package(url: "https://github.com/syntaxless/turboloser-kit", revision: "2d06f3c88f4865990b60a147bf10bafbde4c727e")
     ],
     targets: [
         .target(

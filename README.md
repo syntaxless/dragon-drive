@@ -73,12 +73,28 @@ Sync uses a free [Supabase](https://supabase.com) project with email sign-in lin
 3. Authentication → Email Templates → Magic Link: paste `supabase/magic-link-email.html` (subject "Your keys, from Burnout 🔥"). It includes the `{{ .Token }}` code so people using the iPhone Home Screen app can type it (links open in Safari, which keeps separate storage).
 4. Copy the Project URL and the anon public key into `CLOUD` near the top of the script in `app.html`, then run `sh build.sh`.
 
-**Social features** (profiles, following, shared drives, kudos, comments, public garage): run `supabase/social.sql` in the SQL editor after `setup.sql`. Visibility rules live in the database, so the app can't show a drive to someone who isn't allowed to see it.
-   Then run `supabase/vehicle-pages.sql` (vehicle descriptions and extra photos). New projects get it from social.sql already.
-   Also run `supabase/follow-burnout.sql` (everyone follows @burnout) and `supabase/announcements.sql` (verified accounts can post announcements to every feed). Then `supabase/routes.sql` (planned routes you can share so a cruise follows the same line) and `supabase/stats-dashboard.sql` (a stats panel for verified accounts at the top of the feed). Then `supabase/dyno.sql` (dyno runs posted from the Dyno Logger app) and `supabase/drive-add.sql` (Dyno Logger runs the owner picks, added as private drives so they show on the Routes map). social.sql already includes all of these for new projects.
+**Database scripts.** After `setup.sql`, run the rest of `supabase/` in the SQL editor in this order, one at a time. Each one expects the ones before it.
 
-**Safety** (needed for the App Store): run `supabase/safety.sql`. It adds Delete account, Report and Block, and records when someone accepted the Terms. Reports email burnout@turboloser.co (same Resend key as the signup emails); handle them with the queries in `supabase/moderation.sql`.
+| # | Script | What it adds |
+|---|---|---|
+| 1 | `setup.sql` | One synced snapshot per account, and the private photo bucket. |
+| 2 | `social.sql` | Profiles, following, shared drives, kudos, comments, public garage. Visibility rules live in the database, so the app can't show a drive to someone who isn't allowed to see it. |
+| 3 | `vehicle-pages.sql` | Vehicle descriptions and extra photos. |
+| 4 | `follow-burnout.sql` | Everyone follows @burnout. |
+| 5 | `announcements.sql` | Verified accounts can post announcements to every feed. |
+| 6 | `routes.sql` | Planned routes you can share so a cruise follows the same line. |
+| 7 | `stats-dashboard.sql` | The stats panel for verified accounts at the top of the feed. |
+| 8 | `safety.sql` | Delete account, Report and Block, and when someone accepted the Terms (needed for the App Store). Reports email burnout@turboloser.co (same Resend key as the signup emails); handle them with the queries in `supabase/moderation.sql`. |
+| 9 | `signup-email.sql` | Optional. Store the Resend API key in the Vault first with `select vault.create_secret('re_…', 'resend_api_key');`. Every time someone picks their @handle, burnout@turboloser.co gets "@handle has signed up!" with a link to their profile. |
+| 10 | `dyno.sql` | Dyno runs posted from the Dyno Logger app. |
+| 11 | `garage-sync.sql` | One garage shared with the Dyno Logger app and the Virtual Dyno website (`garage_put`). Both need it. |
+| 12 | `vehicle-dyno.sql` | A vehicle's dyno numbers on its public page, only when its owner turns on sharing. |
+| 13 | `drive-add.sql` | Dyno Logger runs the owner picks, added as private drives so they show on the Routes map (`drive_add`). The logger needs it. |
 
-**Signup emails to Burnout** (optional): store the Resend API key in the Vault with `select vault.create_secret('re_…', 'resend_api_key');`, then run `supabase/signup-email.sql`. Every time someone picks their @handle, burnout@turboloser.co gets "@handle has signed up!" with a link to their profile.
+`social.sql` repeats scripts 3 to 7 and `dyno.sql` inside it, but not 8, 9 or 11 to 13, so run every script in the list even on a new project.
+
+**Do not run `social.sql` or `follow-burnout.sql` again on a project that already has them.** Both make every account follow @burnout again, including people who unfollowed him. The other scripts are safe to run again.
+
+The rest of `supabase/` is not schema: `burnout.sql` creates Burnout's account once, `moderation.sql` holds report queries, `stats.sql` is a read-only report and `magic-link-email.html` is the sign-in email template.
 
 Supabase's built-in email sender is rate-limited to a few emails an hour and can't change the From name. To send as Burnout, add custom SMTP under Authentication → Emails (e.g. Resend, free tier) with sender name `Burnout from Dragon Drive` and an address like `burnout@turboloser.co`; the email provider will ask you to add a couple of DNS records for turboloser.co.
