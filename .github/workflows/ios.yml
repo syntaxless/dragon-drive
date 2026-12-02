@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
       - name: Web files and Capacitor plugins
         working-directory: native
         run: npm ci && npm run sync
