@@ -35,7 +35,7 @@ A car (`garage[name]`):
 
 | Key | Who sets it | Meaning |
 | --- | --- | --- |
-| `key` | whoever creates the car | A random id that never changes. Public photo paths use it |
+| `key` | whoever creates the car | A random id that never changes, even on a rename. Apps match cars by it (rule 6). Public photo paths use it |
 | `priv` | Dragon Drive, default `true` for cars made in the logger or dyno | Hidden from the public profile |
 | `dyno` | all three | The dyno fields in `fields.json`, in its fixed units. A missing key means not set |
 | `pubDyno` | Dragon Drive (Advanced settings) | Show `dyno` on the public vehicle page. Off unless turned on; never for a private car |
@@ -54,9 +54,13 @@ Rules every app follows:
 5. **Merge, don't overwrite.** A field changed on one side wins over no change on the other; when both changed it, the
    later edit wins (the logger's `GarageSync.merge`). The dyno website writes only fields it measured or you typed.
 
-Known gaps (to close next): cars are still matched by name (Dragon Drive exactly, the dyno ignoring case, the logger
-ignoring case and punctuation), so a rename in one app can look like a new car in another. The target is matching by
-`key`, with the name as the fallback for cars that predate it. The logger syncs only the cover photo, not `photos`.
+6. **Find a car by its `key`.** A car's name can change (Dragon Drive renames it and moves its photo and drives); its
+   `key` never does. The logger and the dyno find a car by `key` first and by name only when one side has no key yet
+   (the logger ignoring case and punctuation, the dyno ignoring case). A car renamed in Dragon Drive takes the new name
+   in the logger (with its details and photo, and its old runs still find it) and in the dyno's Your Garage. Whoever
+   writes a car that has no `key` gives it one.
+
+Known gap: the logger syncs only the cover photo, not `photos`.
 
 ## Dyno run
 
