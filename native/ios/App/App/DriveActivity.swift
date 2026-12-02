@@ -36,50 +36,22 @@ struct FinishFromLockScreenIntent: LiveActivityIntent {
 }
 
 #if !WIDGET_EXTENSION
-// App side: one activity at a time, following the recorder's state.
+import TurboloserKit
+
+// App side: one activity at a time, following the recorder's state. The rules (update only on a change and at most
+// every 15 s, since distance moves in 0.1 steps and iOS budgets updates; leave it once swiped away; end strays from an
+// earlier launch) are TurboloserKit's LiveActivityController, shared with Dyno Logger. Started from the background
+// this can fail (iOS allows it only inside an App Intent such as Siri's start); the next call, at the latest when the
+// app comes on screen, tries again.
 @available(iOS 16.2, *)
 final class LiveDrive {
     static let shared = LiveDrive()
-    private var activity: Activity<DriveActivityAttributes>?
-    private var last: DriveActivityAttributes.ContentState?
-    private var lastAt = Date.distantPast
+    private let controller = LiveActivityController<DriveActivityAttributes>(minInterval: 15)
 
     // on: a drive is recording (here or in the page). Called on every recorder state change and every 5 s.
     func sync(on: Bool, start: Date, state: DriveActivityAttributes.ContentState) {
-        DispatchQueue.main.async { self.apply(on: on, start: start, state: state) }
-    }
-
-    private func apply(on: Bool, start: Date, state: DriveActivityAttributes.ContentState) {
-        if !on {
-            guard let a = activity else { return endStray() }
-            activity = nil; last = nil
-            Task { await a.end(nil, dismissalPolicy: .immediate) }
-            return
-        }
-        if let a = activity {
-            // Swiped away from the lock screen: it stays away for this drive.
-            guard a.activityState == .active || a.activityState == .stale else { return }
-            // Distance moves in 0.1 steps; iOS budgets updates, so send one only when it changed, at most every 15 s.
-            if state != last && Date().timeIntervalSince(lastAt) >= 15 {
-                last = state; lastAt = Date()
-                Task { await a.update(ActivityContent(state: state, staleDate: nil)) }
-            }
-            return
-        }
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
-        // Started from the background this can fail (iOS lets an app start one from the background only from an
-        // App Intent, such as Siri's start); the next call, at the latest when the app comes on screen, tries again.
-        endStray()
-        if let a = try? Activity.request(attributes: DriveActivityAttributes(start: start),
-                                         content: ActivityContent(state: state, staleDate: nil)) {
-            activity = a; last = state; lastAt = Date()
-        }
-    }
-
-    // An activity left over from an earlier launch (the app was closed mid-drive) is ended.
-    private func endStray() {
-        for a in Activity<DriveActivityAttributes>.activities where a.id != activity?.id {
-            Task { await a.end(nil, dismissalPolicy: .immediate) }
+        DispatchQueue.main.async {
+            self.controller.sync(on: on, attributes: DriveActivityAttributes(start: start), state: state)
         }
     }
 }
