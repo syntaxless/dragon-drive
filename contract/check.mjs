@@ -37,6 +37,23 @@ const run = JSON.parse(read("dyno-run.sample.json")).post;
 for (const k of ["hp", "hpAt", "whp", "axis", "curve"]) if (run[k] == null) errors.push(`dyno-run.sample.json: post needs ${k}`);
 if (!run.curve.every(r => Array.isArray(r) && r.length >= 4 && r.length <= 6)) errors.push("dyno-run.sample.json: rows are [x, hp, tq, whp, boost, s]");
 
+// Drive stats: the Dyno Logger works out distance, speeds, g and the timed runs with TurboloserKit's DriveStats, a Swift
+// copy of analyze() below, and sends them with a run it adds to Dragon Drive. Both are checked against this one sample.
+{
+  const a = app.indexOf("const R=6371000"), b = app.indexOf("/* ================= formatting");
+  const lib = a < 0 || b < a ? null : Function(app.slice(a, b) + ";return{analyze}")();
+  const s = JSON.parse(read("drive-stats.sample.json"));
+  if (!lib) errors.push("app.html: analyze() not found between its geo and formatting sections");
+  else {
+    const got = lib.analyze(s.pts), close = (x, y) => x === y || (typeof x === "number" && typeof y === "number" && Math.abs(x - y) <= 1e-6 * Math.max(1, Math.abs(y)));
+    const walk = (x, y, at) => {
+      if (y && typeof y === "object") { for (const k of new Set([...Object.keys(x || {}), ...Object.keys(y)])) walk(x && x[k], y[k], at + "." + k) }
+      else if (!close(x, y)) errors.push(`drive-stats.sample.json: analyze()${at} is ${x}, the sample says ${y}`);
+    };
+    walk(got, s.stats, "");
+  }
+}
+
 for (const e of errors) console.log("::error::" + e);
-if (!errors.length) console.log(`Contract OK: ${fields.length} dyno fields match app.html; samples are well formed.`);
+if (!errors.length) console.log(`Contract OK: ${fields.length} dyno fields match app.html; samples are well formed; analyze() matches drive-stats.sample.json.`);
 process.exit(errors.length ? 1 : 0);
