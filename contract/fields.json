@@ -15,7 +15,8 @@
     {"key": "tireAspectPct", "label": "Tire aspect ratio",  "unit": "%",           "min": 20,    "max": 100,   "dyno": "tirea", "dynoUnit": "%",        "logger": "tireAspectPercent",     "loggerUnit": "%"},
     {"key": "wheelIn",       "label": "Wheel diameter",     "unit": "in",          "min": 10,    "max": 30,    "dyno": "wheel", "dynoUnit": "in",       "logger": "wheelInches",           "loggerUnit": "in"},
     {"key": "gearRatio",     "label": "Pull gear ratio",    "unit": "",            "min": 0.3,   "max": 7,     "dyno": "gear",  "dynoUnit": "",         "logger": "gearRatio",             "loggerUnit": ""},
-    {"key": "finalDrive",    "label": "Final drive ratio",  "unit": "",            "min": 1.5,   "max": 8,     "dyno": "final", "dynoUnit": "",         "logger": "finalDrive",            "loggerUnit": ""}
+    {"key": "finalDrive",    "label": "Final drive ratio",  "unit": "",            "min": 1.5,   "max": 8,     "dyno": "final", "dynoUnit": "",         "logger": "finalDrive",            "loggerUnit": ""},
+    {"key": "fuelLbPerGal",  "label": "Fuel type (its weight: gasoline 6.1, E30 6.21, E50 6.33, E60 6.38, E85 6.52, diesel 7.1)", "unit": "lb per US gal", "min": 5, "max": 8, "dyno": "ftype", "dynoUnit": "lb per US gal", "logger": "fuelLbPerGallon", "loggerUnit": "lb per US gal"}
   ],
   "conversions": {"kgPerLb": 0.45359237, "litresPerUSGallon": 3.785411784, "kmPerMile": 1.609344}
 }
