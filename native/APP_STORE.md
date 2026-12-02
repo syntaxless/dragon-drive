@@ -4,7 +4,7 @@ Everything App Store Connect asks for, filled in where it can be. Items marked *
 
 ## Before the first upload
 
-1. **Supabase** (you): run `supabase/safety.sql` in the SQL editor. Without it, Delete account, Report and Block show an error.
+1. **Supabase**: done (every script in `supabase/` is applied, 2026-12-02; see the run order in `README.md`).
 2. **Review account** (you): Supabase, Authentication, Users, *Add user*, *Create new user* with an email you control (for example `appreview@turboloser.co`), a password, and *Auto confirm* on. Sign in to it once on the website (Sign in with a password), pick a handle like `@appreview`, follow @burnout, and record or import one short drive so the reviewer sees a populated app.
 3. **Bundle ID** (you): developer.apple.com, Certificates, Identifiers & Profiles, Identifiers, +, App IDs, App: description "Dragon Drive", explicit Bundle ID `com.itschefff.dragondrive`. No extra capabilities are needed (background location is an Info.plist mode, not a capability).
 4. **App record** (you): App Store Connect, Apps, +, New App: iOS, name (below), language English (U.S.), bundle ID `com.itschefff.dragondrive`, SKU `dragondrive`, Full Access.
