@@ -11,6 +11,7 @@ files, and a change here that an app doesn't follow fails that app's check.
 | `fields.json` | The per-car dyno fields: key, stored unit, allowed range, and the matching field in the dyno and the logger |
 | `garage.sample.json` | `settings.vehicles` and `settings.garage` as stored, with every key a car can have |
 | `dyno-run.sample.json` | One dyno run as posted to Dragon Drive and carried by a share link |
+| `drive-stats.sample.json` | A drive's points and the stats Dragon Drive's `analyze()` gives for them; TurboloserKit's `DriveStats` must give the same |
 | `check.mjs` | Dragon Drive's check (CI: `.github/workflows/contract.yml`) |
 
 The logger runs `tools/check_contract.py` and a Core test against these files in its CI; the dyno runs
@@ -75,6 +76,23 @@ See `dyno-run.sample.json`. A row of a curve is `[x, hp, tq, whp, boost, s]` eve
 Dragon Drive post's `stats.curve` and the logger's share card. Readers take rows of 4 or more columns and ignore the
 ones they don't use, so a column can be added at the end without breaking anyone. A post carries no GPS (`pts` is
 always empty).
+
+## Drives from the logger
+
+A logger run can become a Dragon Drive drive, so its route shows on the Routes map. It is the owner's choice, run by
+run (also for runs recorded before signing in), and nothing is sent otherwise. The logger calls `drive_add`
+(`supabase/drive-add.sql`) with one drive as Dragon Drive stores it in `snapshots.data.drives`:
+
+- `id` `dl-<run folder name>`, so sending the same run twice does nothing
+- `title`, `vehicle` (the car's name as in the garage), `source` ("Dyno Logger" and the GPS used), `start` (ms)
+- `pts`: `[lat, lon, t ms, speed m/s, altitude m|null, gLong|null, gLat|null, gTotal|null]`, thinned like Dragon
+  Drive's `thin()` (a point every 8 m or 3 s, and wherever the car stops or moves off)
+- `stats`: `analyze()`'s output, worked out on the phone from the full-rate track by TurboloserKit's `DriveStats`,
+  which must match `analyze()` on `drive-stats.sample.json` (`check.mjs` checks Dragon Drive's side, the kit's tests
+  the other)
+
+The server stores it with `vis: "private"`. A drive deleted in Dragon Drive is never added back (`deleted`).
+`drive_status` tells the logger which sent runs Dragon Drive still has.
 
 ## Changing the contract
 
