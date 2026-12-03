@@ -3043,8 +3043,8 @@ const authHash=/access_token=|error_description=/.test(location.hash)?location.h
 if(!location.hash)history.replaceState(null,"",location.pathname+location.search+"#record");
 if(DEMO){history.replaceState(null,"",location.pathname+location.search+"#"+({live:"record",garage:"you",drive:"feed",runs:"feed",share:"feed",plan:"routes"}[DEMO]||DEMO));const b=document.querySelector(".beta");if(b)b.parentNode.remove()}
 render();loadAvatar();autoConnect();
-// the app's web view can settle a little scrolled down once the header and maps size themselves, so go back to the top
-if(DEMO){demoView(DEMO);for(const ms of [800,2000,4000])setTimeout(()=>{if($("#sheet").hidden&&!REC.on)window.scrollTo(0,0)},ms)}
+// the app's web view can settle scrolled down while the header and maps size themselves, so hold the top for 20 s
+if(DEMO){demoView(DEMO);const t0=Date.now(),top=setInterval(()=>{if(Date.now()-t0>20000)clearInterval(top);else if($("#sheet").hidden&&!REC.on&&window.scrollY)window.scrollTo(0,0)},250)}
 // iOS Home Screen apps can leave the fixed tab bar floating mid-screen after the share sheet
 // (or a keyboard it opened) closes, until the page is scrolled. Nudge the layout to re-seat it.
 // Never nudge while the page is being scrolled: Safari resizes the viewport as its toolbar shows and hides,
