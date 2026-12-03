@@ -394,9 +394,11 @@ document.querySelector("nav.tabs a.rec-tab").addEventListener("click",function()
 /* ================= storage ================= */
 const KEY="roadtripper.v2";
 let mem=null;
-function load(){try{const s=localStorage.getItem(KEY);if(s)return JSON.parse(s)}catch(e){}return mem}
+// Screenshot mode (see demoWorld): ?demo=<view> in a browser, or the iOS app launched with -demo <view>.
+const DEMO=(()=>{if(window.ddDemo!=null)return String(window.ddDemo)||"feed";const m=/[?&]demo(?:=([\w-]+))?(?:&|$)/.exec(location.search);return m?m[1]||"feed":""})();
+function load(){if(DEMO)return null;try{const s=localStorage.getItem(KEY);if(s)return JSON.parse(s)}catch(e){}return mem}
 let lastSJ=null;
-function save(){mem=S;S.updated=Date.now();{const sj=JSON.stringify(S.settings);if(lastSJ!==null&&sj!==lastSJ)S.settingsAt=Date.now();lastSJ=sj}if(typeof Sync!=="undefined")Sync.queue();try{recConfig()}catch(e){}try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){toast("This device is out of storage space. Delete a few old drives.")}}
+function save(){mem=S;if(DEMO)return;S.updated=Date.now();{const sj=JSON.stringify(S.settings);if(lastSJ!==null&&sj!==lastSJ)S.settingsAt=Date.now();lastSJ=sj}if(typeof Sync!=="undefined")Sync.queue();try{recConfig()}catch(e){}try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){toast("This device is out of storage space. Delete a few old drives.")}}
 // Photos are large, so they live in IndexedDB (with an in-memory fallback).
 const photos=(()=>{
   let dbp=null;const cache=new Map(),urls=new Map();
@@ -634,6 +636,86 @@ function seed(){
   S0.comments[S0.drives[2].id]=[{who:"p2",text:"That 60–130 is unreal.",t:now-20*H}];
   return S0;
 }
+/* ================= screenshot mode ================= */
+// App Store pictures: ?demo=<view> in a browser, or the iOS app launched with `-demo <view>` (DDBridgeViewController
+// sets window.ddDemo). A fixed example world on real roads in Marin, with no "Example" tags, no beta banner and no
+// account. Nothing is read from or written to this device's storage and no account is used. Views: feed, drive (a
+// drive open), runs (a drag run open), live (recording), routes, plan (a planned route), you, garage, share.
+function demoWorld(){
+  const now=Date.now(),H=3600e3,D=24*H,M=60e3;
+  const dec=s=>{const out=[];let i=0,la=0,lo=0;while(i<s.length){for(const k of [0,1]){let r=0,sh=0,b;do{b=s.charCodeAt(i++)-63;r|=(b&31)<<sh;sh+=5}while(b>=32);const d=r&1?~(r>>1):r>>1;if(k)lo+=d;else la+=d}out.push([la/1e5,lo/1e5])}return out};
+  // each road resampled every 25 m, with a made-up elevation from e0 to e1 plus a few rollers
+  const road=(k,e0,e1)=>{const p=dec(DEMO_ROADS[k]),out=[p[0]];let acc=0;
+    for(let i=1;i<p.length;i++){let a=p[i-1];const seg=hav(a,p[i]);let s=25-acc;
+      while(s<=seg){const f=s/seg;out.push([a[0]+(p[i][0]-a[0])*f,a[1]+(p[i][1]-a[1])*f]);s+=25}acc=seg-(s-25)}
+    const n=out.length-1;return out.map((q,i)=>[q[0],q[1],e0+(e1-e0)*i/n+12*Math.sin(i/19)])};
+  const R={a:road("a",8,60),b:road("b",290,760),c:road("c",70,25),d:road("d",60,170),e:road("e",70,20),f:road("f",30,90)};
+  const on=(rd,seed,start,style)=>{const r=rng(seed);const pts=[];let v=4,t=start;
+    for(let i=0;i<rd.length;i++){const target=style.base+Math.sin(i/17)*style.wave+(r()-.5)*style.noise;
+      v+=(target-v)*style.resp;if(r()<style.brakeP)v*=0.65;v=Math.max(3,v);
+      if(i)t+=hav(rd[i-1],rd[i])/v*1000;const j=(r()-.5)*0.00002;
+      pts.push([rd[i][0]+j,rd[i][1]+j,Math.round(t),v,rd[i][2]+(r()-.5)*2,null,null,null])}
+    return pts};
+  const people=[{id:"p1",name:"Priya R.",color:"#7c4dcc"},{id:"p2",name:"Marcus O.",color:"#c2410c"},{id:"p3",name:"Lena V.",color:"#0e7490"},{id:"p4",name:"Sam K.",color:"#4d7c0f"}];
+  const calm={base:15,wave:3,noise:2,resp:.25,brakeP:.004},lively={base:18,wave:6,noise:5,resp:.45,brakeP:.015},town={base:11,wave:3,noise:3,resp:.3,brakeP:.02};
+  const GR="2016 VW Golf R",NA="1994 Mazda Miata";
+  const mk=(who,title,vehicle,source,start,raw)=>({id:"demo-"+uid(),who,title,vehicle,source,start,pts:thin(raw),stats:analyze(raw)});
+  const drives=[
+    mk("p1","Sunrise up Mt. Tam","2019 Mazda MX-5","Phone GPS",now-2*H,on(R.b,7,now-2*H,lively)),
+    mk("p4","Lucas Valley canyon run","2011 Honda Fit","Phone GPS",now-5*H,on(R.d,22,now-5*H,calm)),
+    mk("p1","Canyon run with the crew","2019 Mazda MX-5","Phone GPS",now-5*H+11e3,on(R.d,21,now-5*H+11e3,calm)),
+    mk("p2","Cruise with Priya and Sam","2016 Subaru WRX","RaceBox Mini",now-5*H+19e3,on(R.d,23,now-5*H+19e3,calm)),
+    mk("p2","Friday test & tune","2016 Subaru WRX","RaceBox Mini",now-9*H,dragRun(3,now-9*H,{a0:5.2,vtop:52,target:{d:1320*FT}})),
+    mk("me","Coast run to Muir Beach",GR,"Phone GPS",now-26*H,on(R.a,13,now-26*H,lively)),
+    mk("p3","Headlands loop","2022 BMW M3 Competition","Dragy",now-31*H,on(R.c,5,now-31*H,lively)),
+    mk("p3","Airstrip roll race, 60 to 130","2022 BMW M3 Competition","Dragy",now-2*D,dragRun(5,now-2*D,{a0:7.5,vtop:62,roll:24,hold:4,target:{v:130*MPH+0.5}})),
+    mk("me","Headlands at dusk",GR,"Phone GPS",now-3*D,on(R.c,11,now-3*D,calm)),
+    mk("me","Strip night with the crew",GR,"RaceBox Mini",now-3.4*D,dragRun(9,now-3.4*D,{a0:6.1,vtop:58,target:{d:1320*FT}})),
+    mk("me","Coffee run to Mill Valley",GR,"Phone GPS",now-5*D,on(R.e,17,now-5*D,town)),
+    mk("me","Tam loop before work",GR,"Phone GPS",now-8*D,on(R.b,19,now-8*D,calm)),
+    mk("me","Top down, Mill Valley",NA,"Phone GPS",now-12*D,on(R.f,23,now-12*D,town))];
+  const ids=drives.map(d=>d.id);
+  const route=(title,legs,vis,created)=>{const pts=[].concat(...legs.map(l=>l.map(p=>[+p[0].toFixed(6),+p[1].toFixed(6)])));
+    return{id:"rt-demo-"+uid(),title,mode:"roads",wps:[legs[0][0],...legs.map(l=>l[l.length-1])].map(p=>[p[0],p[1]]),legs,pts,dist:pathLen(pts),vis,created,updated:created}};
+  const S0={v:2,people,drives,kudos:{},kudosFrom:{},comments:{},
+    routes:[route("Mt. Tam sunrise run",[R.b.map(p=>[p[0],p[1]])],"public",now-2*D),
+      route("Headlands sunset loop",[R.c.map(p=>[p[0],p[1]])],"followers",now-6*D)],
+    settings:{units:"mi",vehicle:GR,vehicles:[GR,NA],source:"phone",motion:true,mapStyle:"streets",name:"Alex",
+      garage:{[GR]:{key:"demo-golfr",about:"IS38 turbo, Stage 2 tune, E30\nDownpipe and intercooler\nKW V3 coilovers\n19\" Pretoria wheels on Pilot Sport 4S\nDSG tune, launch control",
+          dyno:{curbKg:3375*.45359237,loadKg:200*.45359237,cd:.32,areaM2:2.22,crr:.012,lossPct:18,tankL:55,pedPct:90,rpmPerMph:46,tireWidthMm:235,tireAspectPct:35,wheelIn:19,fuelLbPerGal:6.21},pubDyno:true},
+        [NA]:{key:"demo-miata",about:"Weekend car. Flyin' Miata coilovers, 15\" wheels, hardtop for winter."}}}};
+  drives.forEach((d,i)=>{S0.kudosFrom[d.id]=["p1","p2","p3","p4"].filter((p,j)=>p!==d.who&&(i+j)%3!==0)});
+  S0.comments[ids[0]]=[{who:"p3",text:"Above the fog on the last switchbacks. Worth the early alarm.",t:now-90*M},{who:"me",text:"Next Sunday, I'm in.",t:now-70*M}];
+  S0.comments[ids[4]]=[{who:"p3",text:"Clean launch. What tires are you on?",t:now-7*H}];
+  S0.comments[ids[5]]=[{who:"p1",text:"That road with the windows down is the best.",t:now-20*H}];
+  S0.comments[ids[7]]=[{who:"p2",text:"That 60-130 is unreal.",t:now-40*H}];
+  return S0;
+}
+// Opens the view the screenshot asks for, once the page has drawn.
+function demoView(v){
+  const mine=t=>S.drives.find(d=>d.title===t);
+  if(v==="drive")openDrive(mine("Coast run to Muir Beach").id);
+  else if(v==="runs")openDrive(mine("Strip night with the crew").id);
+  else if(v==="share")openShare(mine("Coast run to Muir Beach").id);
+  else if(v==="plan")openRoute(myRoutes()[0].id);
+  else if(v==="garage"){ADV_OPEN.add("demo-golfr");openVehicle({name:S.settings.vehicle})}
+  else if(v==="live"){
+    // a drive in progress (updateLive twice: the first call builds the drive screen, the second fills it) on the Tam road, following the planned route, under the limit
+    const src=mine("Tam loop before work").pts,k=Math.floor(src.length*.55),shift=Date.now()-src[k][2];
+    REC.on=true;REC.source="Phone GPS";REC.bgGps=true;REC.native=false;REC.pts=src.slice(0,k+1).map(p=>{const q=p.slice();q[2]+=shift;return q});
+    REC.pts[k][3]=31*MPH;REC.start=REC.pts[0][2];
+    const r=myRoutes()[0];FOLLOW={id:r.id,title:r.title,pts:r.pts.map(p=>[p[0],p[1],0])};
+    LIMITS.cur=35*MPH;LIMITS.curAt=Date.now();updateLive();updateLive();setGps("ok","Recording · Phone GPS · ±4 m")}
+}
+// Road lines for the screenshot world (OSRM driving routes, encoded polylines): a Stinson Beach to Muir Beach, b Mt. Tam,
+// c Marin Headlands, d Lucas Valley Road, e Golden Gate to Mill Valley, f Mill Valley streets.
+const DEMO_ROADS={
+  a:"wjifFt{pkV@CFMDMFMBKBGDKNe@DMBIDIDIDIFIDGDGDGTSb@]DEDEBEDEBGBE@EBG@E@G@E@GDa@@MDWBQBO@OBON{@Hc@DYHk@L{@He@Fa@@MBK@K?C@E?G?G@G?I?[ByH?I?G?G@I?G@G@G@G@E@CBE@C@CBC@A@ABCDCDCFCFCFAFCREHCFCLEd@SJEJEHCJCHALAJALA^A^ALAH?HAHADAB?BABADABADABCBABCBCFEFIFGh@i@FGDEDEFEDCDEDCDCDADCDADAFADAD?f@GDAF?DADADCBADCBADCBCBEBCDEBEBEJOFIJIJGVKj@Oh@SJEJGJE\\ODCDCDAFCDADAF?XEZGPGPKHKFQ@M?MCOE]CY?WBWDULYLUPWLMPKNEPA\\?t@DXDl@LPBR@R?VATALALEJELIJMbBqBNQHQFQFSH[DWFSJU\\u@N_@Ri@JSJSJQDODOBSDs@Dc@F_@FSHWHWP_@HQJSHMHKLKNINGTCP?P@RB\\JPJVTNJJFLBL@L?LCJCFGFIDIBM@M?OCWCU?O@QBOFUPe@J]Ro@La@Jg@FUHSLYFK@K@K?IAKGUEMAS?M@ODQH[BOBM?M?O?SASC]A[?W@c@?]Ao@Ew@GaAA_@?]@UF]F]FYJ]LWJQNQNO\\WPKLILENCTAVEPC\\KJALAZ?LAJAHELGHGHEFAF?H@TFLBJ?JCDGFKDQDSDQFMBEDCDCFAFAH@F@JDJDH@HAJCFGHKHMLWJUP]FMHIHCHCF?JBH@HBL@J?JAHCLGNGJIJKHMHO^}@JUHKFIFEFCLAJCHCHEDEFGFIDIFODKBM@MAQEi@AU?QBOBOFKJOb@c@NMJGJELCNCHEFIFKDML]JSFKHKPWPYPWPWPYPWPYPWf@y@JQDGDI@G@G@G@E?I?GCIAIEICCCECCCCECECECECKEKGKGMIKIGICIEK?M?KBMFUBMBO@M?QAWC[Ga@GWEQIOMMSSMOQUKMKKMGWKMGQKMIOMQMo@i@MIKEKGOIKGKKGEIEIAKCWAKAEEGGCK?K?a@ASASCSCMEIEGIIOICCECECEECEECCEEEIMGKGKGMGMGIGMCICECECEAECEAC?CAC?E?C@E@C@CBCBABAB?B@B@B@B@BB@BPT@BBBBBDDDBDDD@JFl@XLFJDJBLDJBD@DBD@DDDBDDBBDDHJHFJFJDLDJDJDJDLFHDJFLDJBJBL?L?L?JANA`@CLAH@J@LDLFJBF?F?F?FCLEHCHCF?H@RBD@F@DADADADCDCBEBG@G@I?GAKAQy@oFEUAS?S?QBUDQDQFOHOJMTWd@c@x@y@HMHKDKDOBMBO?O@OAQ?Q?Q?O@SHq@B_@Do@@UBQ@IBKBGBEDGBEDENOLMDGBGBIBI@I@M@Y@MBIBKDMDIFIjA}AFGBE@E@G@GAGAGAIEOISKSGKGGIGIEIA_@IYIa@KUKKEEEECACCEAEAG?E?G@E@EBIP]FODMFORs@BK@G?G?G?IAKCIKe@EQCMCSG[CQEMGKEKGIGEGEIEECECEECECECGCICICIGGEEGGWMKIIGEECECEAC?CAE?CAC?E@C?E@C@C@C@C@ABCBABA@?BAH?H?F@H@H?FAFAFEDCBIDG@I@G@I?K@KA_@@O?I@I@EBE@EDCBCBADADAD?D@D@FDDFFJN`@^fANb@Ld@JRLTZb@NPPLHFHDFBF@D@D?F?DALCPGHGBABCBCBGBG@I?O@[@UBULcAHk@Je@Li@J_@DMDKFIFIHIl@k@f@e@HIJGJEJEJATCNCJAJEJEHGHIHIFKDMDMBMBOL{ADm@BW?O?OAOCMEQGQKYIUE[E[C]Es@Cq@CeAA_@CYEWEWI]I_@CU?I?OBQH[J[Po@FOFKHGLINILMHMJQHOHKJKROjAs@ZQVSNQNWP]TWTSTMZQPMNSXUNK`@QVOXUxBeCTUPQTO\\Qn@YtBw@n@Uj@U`@Ub@[n@c@XS~BaBn@e@LKHMFKDODOHk@FYDQHMJILIPEZIr@Mh@Ip@IdAMb@IZGZKZKx@[\\MVIXC^CXAJELELMJOHSJWJYDUFe@@_@Be@BUFSP[JSBM@O@YEa@Ea@GYGUIQQUY]WWOQOUMSMYK[g@gBIYCSAW@YDUJURURUHKFKFKFMDMFMDMDMFMFKFKFKHKDMFMDM@O@O?Q?O?O?OAQAOCOCOCMEMEOEMEMAECGAGAG?E?G@G@G@G@EBGBEFKFKHIJGHGJEJGJGHIFKFMDMDMDMDMFODKHKFKHKJIBEDCDCDC`@YPOJMHIBEBCBEBEBEBEBEBGBE@GBG@E@G@G?C?E?G?G?I?G?AAE?GAEAGAGCGAGCGCECGAECEEECCEECCECECEAEAEAEAG?GAE?G?E@E?E@C@EBC@EBCDEBCDCDCFEDCDEBEDE@E@E@C@I@KBG@E@EBE@EBEBEBCBEDEDCDEDCDCDCDCFGLCDCDEDCDEBEBE@EBE@G?K@G@E?E@E@EBEBGBCBKFKFKHKJIFGHIHKHIJIHIJGJIJOXCFCDEDCDEDEDE@CBE@E?E?C?E?CAGAEACCGCEGEGGGEGOYi@y@[g@CEEICECGAGAGAE?G?G@G@I@GBG@GDGDIJSVg@LWNWLSFKHKFKHKHKHKHIHKHIHIJIr@o@l@g@RSTSLMFIbAaAJKLFLHLFd@TtBbARJ^VB@D@D@B?DADAZOHCHCHCJAHCH?LALALAF?D?B?D?D@B?D@D@F@B@DBD@FFFDHFHFHFNLLJHFJHJFNLDBBDBFBFBFBDBD`@z@JVN~@?ZDZFZ@D@D@DBBBBBBDBB@DBRFLJPJ",
+  b:"adifF~szjV^\\RJVHHBPFRNHTC^iC|EGJDFxEhGV\\NJGPA@]~@s@lBu@vBCNAJAH@J?P?HD\\FFNNNRTZHLJN@BJNT^Xf@DHb@r@?@LPLRLR@BZd@HNXd@d@r@z@rAHJDFHLLREP?FAFGVIZg@~A]bAWv@EPK?a@GMAc@IICGAGCKEIGOKSMKIGEEAE?C?E@E@MJKHGHILEDAHAHAH?NAZ?PCzA?PAHADEHGHEFEDGFc@Xw@l@w@l@OLGHEDEFCFCLCJEZGXMz@Kl@E\\If@ALAJU|BGh@Mz@Gf@?R?NNz@F`@BT@R?J?LAPALALCLIh@ANALAJ?J?LBRFp@D`@?^?NENMp@Mh@QbAAFId@K`@Sz@Of@GXK\\ALCL?LAN@P?\\@RANCJELKVINQVUZMPELELENCLANAT?P@T?`B@`A@\\@T?F@\\@LBJFPJZ@N@JAJAJKh@Mf@Sx@Sx@ITIPKNSXc@f@i@f@ILGJEJENCPGRKTS\\SXIJELCN?P@ZBXFVNd@N`@HZFZBP@N@T@bA?PBNBLFDHDF?DAFEX]NKLGJCPC\\Al@?V?b@B\\BTBVDPHLHLJNNHFH@JAHEHKJQFMFIHGHCH@HDLHRP\\ZNLHDHBLBLANAN?NBH@JAJCLEFCHCL@L@ZHRHNBH@HAHCFIFIJKLIJE@AJAZ@ZD\\BX?TCRCb@K`@K`@O\\SDCVUz@s@x@s@`@]\\UPIJENAh@Bj@Fh@Dl@@j@BJ@L@J@ENCRANCLCHEJKLILWXSTWRk@`@YRSJMDMDYDu@F[FYF_@J_@NWJWPGDIFQTQVMPm@z@QXADKPGNENOb@GRCDAFGLGPMXINEFOTEFEFGFGD_@ROLIJ[d@W`@EHEHCJAJANCZCPCLCHILGHIFGDGBI@K@K?I?ICMEa@OOEKCKAI?QBQB[J[HKDKFONMRMRUZENETAT?PA`@?PAPCPCJELGHSZGJEJEP?J@J@JDLLTLTNZDLBL@NAJ?@ADEZOh@Oz@Qz@Mf@Mb@IJIJIHOJUNIFIJINGT?BEVEf@CJQpAGXGTKPKNUNs@f@MHKJW\\SVURKJ]\\SLOHOFOBSBSB[BS?U?a@AYAYAQ?KBIBGDEDEFCFMTMTQRMFKFYHQHGFIHKPK\\IVOj@EJGXIf@Gh@Kx@Mr@Ml@MfAGZKTCDEHGHSHWLMFOHMLMRO^]j@c@j@c@f@gAhAUTUTQPSNc@XYPQPSRq@p@]\\i@f@c@Xi@^u@f@q@b@QL]RSJODOBMBS?M?YAG?I?OBMDMHEFGHEFCHEHCLAPEb@CNEPENGRMZKTQ\\GJCJEHALARCJCJAFEDEDIFIBKBSDSDKDKHEDGJGRIRINEHGHONGFEHCFCHAHAJAR?HAJCHCFCHCDEFIJUTKJEFENGPEPEPEJCJEDCDEFGBIBKDMFKHKHMNMLININYh@SZIJIJQNIFKFIDIBMBM@e@B[BU@a@B[A]AI?G?G@IBGBGFQLIDIDYLEBEDEDCHCH?F?H@F@FDFDHLLPPVRVNHDJBNBRBH@HDHDHJJLJRJPHVJRLNPHTFZLXL^LNDNDNFLFl@ZHDFBH@H?HALCx@MLAH?F?F?FBF@DDDDDFBFBJNl@DN@L@L?NALCLCJCJENCHCJAH?F?J@HDFBFFFHDHDNDPDXFZFL@PDJDJDLFJ@J?NANAVCH?JAH@F@H@FBFBDDDDBH@H@HALAJALCNCJCJEHCFGJCHAF?F?JBF@FFHFFJDJD\\Hl@LLDHDFDBDDDBFDHBLHZJPFJNRPTR^HJLJRNFDFFBFDFBH@F@H@JAJG`AEv@C\\EVId@Ml@CHCHKVILELELELALCLAL?PAN?r@ALALCJEHEHGHIHQNGHGJOXIJGHGFSNMJIJEJCHKh@CLCHEJW^EJ?J@LDFDDF@PAL?JAFBFBDDBH@L?NALALAJEJEFEFIDI@K@]?M?MBMDKDKHIHMLQVIJKJOJUPQLOLKLIJGHILMVILKLMJONWPMJi@XKHIFGFGHEJINGRCJCJAL@JBHDFDDHBH@L?NAVCTCTC\\Gb@KTGVGVIRGb@SPGPGPCP?N@LBHBHDFHBJ?NALELEJIJMLo@f@IJCLAP@HFHFDJ@TAJ?JBHBDBFDDHBJDPDRF`@BVDd@B\\D\\D\\FZF\\ZpAJf@Lj@F\\BRBRBXBPBLDLDJFDHDJBJ?VCJ?H@J@JBFBHDVNTPHFNHLHj@Vf@VRJTJLFNBH@F?LANCLAH?H@FBHFHHz@lAFHHJHFh@VHDLBNBJ@N@N?TEVGJAH@LBNFPPRRLFL@T?RFPFRJPNfAlA`@ZVNTLNHBR@BDHHHJNl@p@JLDHBF@J@HAJCLEHEHc@h@{@hASTOJMFUFMBKFEHGNAPBVDb@?TCRILIHOBO?]AQFINCR?XJh@@RANGLKJQFYFs@HUBOAQCO@KFKLIPGPEPAL@JBLHJNJPNJLFNBT?PCVCPELGHOPIRITG\\EZE\\CVKVSVQNKFSFO@SFIJENKb@Ov@CVANBLDNLTLXN^Nb@LXNVLNPLVNJFFJ@H?LGRINY`@EJCLCJ@J@LFJJHLBPBVAxBEt@?h@B^BT@PATC`@ONCJ@JDFJDN@R?XARCJGJGDKDUDu@FUDQFQJi@`@QLQFSFUDY@S@M?a@?i@?iB?O?IEGEIMKUUe@OWOSMMMEMAK@QJQLKDK?KCIEKIMSS]KUGUG[GQEMGGMIKGOCIGIIGQG[GOMOQOOIOCO?SDWDW@U@SAOAMCIGIGEKEMEUEOEOEMMOMKWKy@QUGMIKKOYWs@MUQIMCO@MFWNi@\\YTW\\KLMFO@OAKGMIKOIQEUI_@GSIOOKUKc@Ie@GOCOIIGMKGMGMQg@Ok@I[Oq@Ka@Oq@Oi@Sy@Ie@OiAEYGKKKKIKAI@KB_@NOBI?KCMGi@YYQ[USKSEQC]CW@Q@MAMEKEMGWQMEWG[Ig@K_@IUEMEIGIGOQMQQQUKSKe@MMGMKGKISi@iAMYKSSWQSQSWe@ISEOEQAOAQBUBQDYBO?SCMCICMGMIUKQKMQIUKSMUQ]WMGMCS?]DS?K?KEIEi@o@e@s@QSSQKMGOQiACKO]o@aAUc@U_@QYGUAMAO@QH_@XyAH[HUBS@eA?A@UDQPg@FU?UAYEWIa@K]KSMOMKME[CECGCGIEKAWAW?k@@QDYFYNa@R]DGJQBIBK@U?Q@_AAQCKCKEGGGKEIAMAG?Q?a@DO@MAOAMESE_@OMGMEMCY?_@@[?]?U?M@O@YDQBW@S@UDI@KAICEEEGEGCKESEWAOC_@COEIGEIESCKAGEGEEGGKISEUEUCSAi@CSCOEMEIGGGEKEe@KKEOIMKMOIMGQCOC[E]Cc@AW@UDYFOFSNYJUHSHa@FUFURg@FSDSHe@DSHOHIJEVCNCJGJIDOF[Ji@B_@@q@DODKHKJIb@QJIJKHO^u@\\o@Re@JYDM?KCKEGIEKA_@CYE]IOGIIGMCS?OB[BQ?SAOCKEKGGMEQCQAQ?[@e@A]Ci@?Q@a@DO@MCIEKEMEYCUGSOKQEYC_@AW?Q@S@M?KCKCKUg@KQMOQMUOg@SUMWQMSKSCQ@]BMDKX_@RSJOb@e@^c@d@k@j@y@Xc@P_@Lk@Jy@HkCJoA@e@Bq@BKFMBI?MGe@AGKM",
+  c:"md|eFlopjVMHMDMBG@I?U@Y@U?c@@QA[P[RYLKFIPw@jB[j@g@XyAZA@KJGTD^HRbA|AFJP\\Db@A\\IZM^U\\UHU?UKSSc@u@QWQSQKQEUAQBSDWJUJWNYRUVSZUZSXURWNQRQRUZW^S^_@r@g@z@q@dAYb@Wd@cAnBOZO^IPCLAJ?J@HDDDFFBFBLDJ@CZC`@CVCTGVwP|l@a@rAETEVA`@DZBPDJLXlBhDR`@JTJTb@fAdAxCTn@LVLRXb@tA|Ap@t@`@b@XVd@ZhAp@j@\\NRd@n@j@x@bA~AjAfB`AxAP^NXPf@Lt@RhAF\\HCFC^KDCLINQj@gAb@aAHYF[Be@By@?{AAWCUGUKUKQQOQKi@OMEMIIKGIEQCKAM?M@MBKDS|AoEX{@BK@K?MCKCIGKGIGEKCG?I@_BXUDK@KAKAICIEIGGKGKGUKm@GQEMEGGGIKYO_@QGEGIEIEMAM?M@MBKFMDGHEHCHAH?H@HFHFDHh@~@LPHLNJPJNDPDL?L?NANELENIJKZa@fAgBR]PSz@}@tAsAPMHGLGRETEREJCHCDAJADAD?DAD?B?D@B?D@BBB@B?D?B?D?D?@?D@B?B@BBDBFDDDn@|@NPFFHFHDRFn@NZHp@JTFJBJHLLFHFJDPBNBP?LALCt@AZ?X@TBV@PBRVvADNDLHLHHJHRFb@F`@JVPPNHLHJFPRn@FLHJFBDDHDLDL?PAREpCg@RGPINK`@]RKRGVEN?J@JBFDDFDFDLHd@Nr@HVHPJNPRPNd@Xr@\\ZHB?F@KA[Is@]e@YQOQSKOIQIWOs@Ie@EMEGEGGEKCKAO?WDSFSJa@\\OJQHSFqCf@SDQ@M?MEIEEEGCIKGMSo@GQIKIMQOWQa@Kc@GSGKIIIIMEMEOWwACSAQCWAU?Y@[Bu@@M?MCQCOEQGKGIMMKIKCUGq@K[Io@OSGIEIGGGOQo@}@Q]CECEAGCOACAECIAE?CAG?E?G?E?]@KDm@XkDJYJSLMTO`Aa@JGLGFKJMFOFOBQ?S?MCQEQGKGIc@_@IIGKCICK?M?OBMFOVa@HQBS@SCSEOk@_BCOAO@SBODK^o@JQJKNKTMJIHKHMLUHQNOPQRONIPG\\MVIPIJIj@a@LILINEPCN?r@?v@Av@AZ?b@?H?J?FCJEJIHMPYd@}@DOBK@C?SCOAGCKGKSUY_@a@e@KOISEOCQAQ?Q@g@@k@?g@?e@?WAM?OEQEKGIEGECEAGCIAI?E?E@IBIHGHOR[h@GHGHIFIDIBKBI?M?U?U?UASCUCUEUGSGUGSISKSIi@[]SMGMGMCMCKAI?C?E@I?K@O@MBOBG@GBG@GBEBED[TKHA@C@A@C@C?A@A?C?AAC?CAA?AACACEKIKRIPKN[f@GHGJEJEHEJKRINGNCDEDCDEDCDEDEBEBEBEBCBE@EBE@E@C@E@E@E?E@E?C?E?E?G?E?GAIAKAGCICGEGCEEECCEEECCEECGEECGEIEGKWO_@Qa@ISEKACSa@EMGIGKEGIIEGGGIGEEIEKGIEKGIEKGOE]IQCOAY@M?aADQ@?N?F?DAFABADABCDEBOPILIHILIJGJIJELGJGLGJGLIPOd@O`@Md@I`@EZC\\CZC`@CVCTGVwP|l@a@rAETEVA`@DZBPDJLXlBhDR`@JTJTb@fAdAxCTn@LVLRXb@tA|Ap@t@`@b@XVd@ZhAp@j@\\NRd@n@j@x@bA~AjAfB`AxAP^NXPf@Lt@RhAF\\Hf@FZDNL^NVX`@p@z@XXVR`@VlAf@tBx@RJRJJFJJJLHLR`@Nb@F^Db@B|@HzC@XBZDZDZJ`@hBxGRv@t@nC`C`JPp@Nn@FXDVBVDXBXBZ@ZBj@@r@?t@Ct@Cl@GlAC^AHO~CAb@MbAIXQl@O\\GJ{@vAWh@Of@}@zDGd@Gb@Gl@MhCOzCEdB?p@?h@@h@Fd@Ln@Tn@R\\VZTRVJPBhBZTFTHRLNLNNHJJPJKRMFEFCDCHAJAJ@L@JDJDJFJLJJHPDPDTBV?Z?fA?D?l@APATI|@AV@\\@\\B^F`@H^h@~Bd@rB\\zAHTJNNLLFP@PANGNMLSHYJa@BMHOLSPSf@g@NOLQLQ`@u@LSLKPILALATBr@Lv@Lt@LbAPHMn@_AFKNHHJ\\n@HLFHfA|AFHJVDX?`B@LDLFHJDF@D?NETKLIBAr@_@hAe@JEPCR@JBLDTNHLNXLZLNNLTHDCx@g@TI\\Al@?X?P?",
+  d:"w}agFxxzjVCT?V@TNlDDv@B|@lAINALCLILGLENANBdATLDLDNJTRJFLFL@N?LCJELIJKLOJSHMLKLIPELCNC\\GCc@?m@Dm@Jc@NOPSf@QdAm@NKZYXIV?VJ`ATF@Z@p@Cd@Bt@LxAPZ@ZB`@DN@UzDU|DARC`@Ad@???`@@d@?f@A\\C^En@KlACTGr@?XDHG`ACd@In@Gf@Kd@Md@Kb@e@rAGNWn@ENIRk@bBEJITGNEHcAtCGLCLGNOb@ENIRCLCDELEJGLEJEJGJEJGJGJEHGHGHILKNwAjBeAtA[b@u@bA{@nAu@hAi@bA}@jBm@pAk@hAa@bAo@fBa@xAc@fB_@|AK^Qn@GTIXW~@Kb@Ql@Ux@_AfDQ~@EZId@Gl@En@Cj@Af@?j@?h@?n@BxB@nA@dA?THnD?XB\\Bf@Ff@Hf@Hd@H^Ld@HXJVN\\rBzEPf@Nd@L`@H\\BPDT@H@LB\\Fn@Bp@@f@?n@CtBMhEIzDAn@?h@Aj@BtAD|ADfB@XZnJP|FFhBHhC@x@Al@Af@Cp@El@Kr@AJKj@Mh@k@|BgAbEUz@Sp@Ur@[z@Qd@g@jAGLCDIRIRUh@oAvC}@tBk@pAGJ[v@EH[r@kAnCqAvCQf@Sn@Ql@Ol@Ml@Ml@oAtGa@tBOl@K\\M\\O^S^S\\W`@Y\\WVYV}@r@_At@m@d@URKH_@ZSTSVMPQVS^S^Q`@Qd@K`@K`@GZG\\G\\Ip@UxBGf@GZGZK`@W~@K^CHK`@Sp@M^KXKTOXkBtDQ\\Yh@OVOVSVQRSPu@n@WVSVQVOZKVIVGVEVGd@Cj@GfCA\\@V@R@RFd@XpBD`@B`@@^?VCd@Gj@k@vCIf@Ij@I|@E|@Cj@Ch@KnBGl@Oh@MXO^[v@s@nBcArD_@zAMXMZMVORW\\MNILELEPAN?P@NFf@B^@T?ZA\\AVETEREJINOLo@l@u@l@[V[TQJUJs@TSHMLILIPGRKf@SlAK|@E`@EXEXSt@E\\AT@VP~@@LBP@R?TEXEJGFMNIDQFOBWHULULa@`@aCpCUVIPKRI\\UhAMt@ETKXELKNKLi@h@MNINGPGTE\\Ev@CVEZIRMXa@x@GPGTEXEXAXAT@XBd@?L?LELMXENAP?N?T@`@BZD\\Lh@BT@R?NCJGNGHML]VMLGJMTSl@Oh@CNAR?N@LDRRx@J`@DR@N?JAHCLGLILUXMJMHa@NKHILEPAT?T@`@@z@@b@@RBRFTDPFLVZFN@LANAFCFGFKFWJKFGHGJGLELCNKh@ENGHIHKFMBK@M?IAm@MI?G?I@KDOHKBK@KAQAMAK?K@KDMFc@XMFMDMB]@MBKFIHKLIPIPABGPSd@i@tAMXGVCHCLG\\Gb@E\\C\\AX?Z?T@ZD`@D`@Fd@L~@F`@Db@Dp@?L@P@LBl@B^?Z?XATAX?TAZ@f@Bh@D|@Br@@b@@R@VDTHXHPLVLRNTNLLJPFRFh@N\\Jp@Xn@Tb@RPLRLXZZ^~BzCP\\NZJZJZHh@n@`GHf@JVh@t@R^FXDX?^G^]hAEPCV?LBNFJHJLDJDVDTBLFRTZn@\\^`@\\LVDZ?^Ix@?b@Fp@@d@?\\Ab@Gf@EP[|@GRCX?z@AVMj@K\\_@`AKVGXEXC\\Cx@C~@?zBAf@Ad@Eh@C^E`@GXKTIPMPMNSLULyAp@i@Xa@V_@TSNSJUFUFs@NSHUJ_@PUHYDSB[@WDo@JSBU?c@Eo@XcAR[V[j@WpAO\\e@\\EV?VQ\\i@~@_@f@E\\Bh@BBLLVFd@]b@s@N]NQNAPFJRRDHEP[NSRKPBFFHPFTFZNRTFT?PFRJRBN?\\B`@H\\Fb@Cl@[XQ\\I\\Cl@J^JX?d@M^Kp@I`@MZMH@T]Za@PO",
+  e:"oiafFt`rjVO^GLKICCcAw@AAOKENEJQh@k@~ACJGPIVQb@Ob@Wt@GNENeAnCITCHYr@IVMXITKTGPKJCFQd@KZADITI\\I\\CNCNAHETE^E^E^C^C^C`@A^A^?`@E~EAp@?T?F?B?BAN?VARAPCNANCNENCLENELCLEJELEHOZa@|@]t@q@|Aa@z@MZOXOZOVOXOXQXQVQVQVQVQTSTSTSTSTiAlAi@j@k@j@KLKHMNsBzBiBlBq@t@A@ONMLEFkEtE[^SRSPIFA@]ZKHEBIFUPWNUNWLWLWLKDKDWJWJ[Ju@Vi@P_@NA?UHOFWHMDKDGBC@UNWNUNURURSPIHIHSTSTQVQTQVQXMXQ\\ABOZIGCAKGg@UEACCIHKJA@a@b@KJKLEDCFCFCFCFAHAF???H?Hn@DP?JKh@uAS]MQJKHIBBD@f@TJFB@HFCDWn@e@bAe@bAMZOZMZOXQXQZMTMRORMRW^c@l@Y^k@v@o@~@[h@oB~CsDhFc@l@QVQVOTQXOVOXQVOXOXOXMXOXOVMZOZIVOXMZMXMZMXMZMZOXMVQZOVQVORKNGFSTWVWTURWRYRWNYNWN[LYL[JYJ[FYH[F]D[DY@_@B[@Y?e\\JcC@q@?s@@s@?s@?q@@u@?q@As@?s@As@Aq@Cs@Cs@CgFQiZcAgNe@gFOeB[UCeBSGAIAGCGAICGCGEGCGCEEECGEGEEGGG]c@EGiAwAGGGGGGEGGEEEECGCECECGAEAGAGAG?EAE?C?OAC?C@C@ABABARG~ACnAMjDCh@IdCANCZ?FCNANCNCNENI\\MZe@tA_@fAITEJEPCFCHCLCPENCNCPANCPATAJAPAP?NAN?NIlCAd@AN?PAX?b@AV@V?R@T@RBRBVDRFRBRBRDNDNDPFNDNDLDLFLDLHJFJHJFHFJHHHHHHHHHFFFLHJFJFvAt@tAt@FBFDHDFFHFFFFFDFDHFFFJFLDJFJFh@HTHRJV@DTt@\\fAL\\f@xARn@Lj@Df@@f@Aj@Mv@ALCREVGj@?b@AFERS|AM`AUtAW`Au@|BsAxDGPCJA@AB{@jCITWv@KVsFjNO\\Qf@IXAL?FADCjF?p@?bA?lA@h@?J?LAx@?jC?~AAPCJ_@bASl@c@nASf@Un@iA`Ds@xA?@[p@GHCFQ?C?{B@O??pD",
+  f:"_shfFrd~jVE_@AM?OP]FOBUA_@EKGK?K@MNeARiANgARa@Ja@p@oDVyAZeCeCm@UGKCEAyCo@BYFWJWF]J_A@}@Ce@Eq@CYOoBGu@Gk@AMK?a@GMAc@IICGAGCKEIGOKSMKIGEEAE?C?E@E@MJKHGHILEDAHAHAH?NAZ?PCzA?PAHADEHGHEFEDGFc@Xw@l@w@l@OLGHEDEFCFCLCJEZGXMz@Kl@E\\If@ALAJU|BGh@Mz@Gf@?R?NNz@F`@BT@R?J?LAPALALCLIh@ANALAJ?J?LBRFp@D`@?^?NENMp@Mh@QbAAFId@K`@Sz@Of@GXK\\ALCL?LAN@P?\\@RANCJELKVINQVUZMPELELENCLANAT?P@T?`B@`A@\\@T?F@\\@LBJFPJZ@N@JAJAJKh@Mf@Sx@Sx@ITIPKNSXc@f@i@f@ILGJEJENCPGRKTS\\SXIJELCN?P@ZBXFVNd@N`@HZFZBP@N@T@bA?PBNBLFDHDF?DAFEX]NKLGJCPC\\Al@?V?b@B\\BTBVDPHLHLJNNHFH@JAHEHKJQFMFIHGHCH@HDLHRP\\ZNLHDHBLBLANAN?NBH@JAJCLEFCHCL@L@ZHRHNBH@HAHCFIFIJKLIJE@AJAZ@ZD\\BX?TCRCb@K`@K`@O\\SDCVUz@s@x@s@`@]\\UPIJENAh@Bj@Fh@Dl@@j@BJ@L@J@DQBGDEDEp@]b@Yh@WRMRGVIZE|@Mx@K\\CXA^A`@@^BT?V@NCLCLEJGNKPQPQb@m@n@}@V]JMNKVOHEFATGrAc@j@QTITE^Ed@EfAEfAIfAGZ?Z@XBVFt@R\\FXF\\B\\@v@Ax@@d@B`@@b@Cd@Gf@Gh@ITEV@TDN?HCFI@MAMGMKIMAU?W@U@MCICGEIKIOOk@E_@a@QSMIKMQQWk@aAQUQOk@a@OMKQKU[cAO]QWUQQIOCKAK?MBWHSFQ@OAKCg@SSISEOIIICIEOCYA_@E_@C[AM@QDO?AJURk@F[BW@_@Cs@?U@QDURk@FQDWD_@?UAYE]O_@a@{@Q[SSOOQGe@MIGEMAOJu@@W?OCQMc@GU?SDQFQVk@HU@W?SCQEQKQKK]OIICE?K?IBIBGNOr@a@NMFKFOF]D_@DSDSDKFKJKVSROPSR[JMNMl@]NKLMNSHQHUDS@W?QEMGQKU_@m@[c@IIGEGAK?EBGBEJS`@GHGBGBI?IAKCi@YCAEAGAIAQ?k@FS@M?GCCCAEACAE?E?CBKBG@EJK`@_@NOFIFIBIDM@OBS@M@EBCBCBCDADAHAPAXEHCJENGJGNKRURSNQNULSJUb@aAFSBMBK?I?KAMCSUmAQeACSAM?I@KBIDEBCDCDCFAK]MQiBaBs@s@o@m@uAcAe@g@a@e@Yo@MWQISAk@Ca@Aa@Cg@OWIWS[UQQCg@@u@?OBOBKFKFIFGJEf@QHEDGb@y@DOBMFu@BSFWjASr@GHR\\v@bAdBVw@BG\\k@DGBIDM@KDa@@KBGBIDEn@i@@DX|@BH@J@L?HElA"};
 
 /* ================= cloud sync ================= */
 // Optional account sync through Supabase (auth + one JSON row per user + a private photo bucket).
@@ -646,7 +728,7 @@ const CLOUD={url:"https://wvvqxedrjyqgvjmdzsws.supabase.co",anonKey:"sb_publisha
 const Sync=(()=>{
   const SK="dragondrive.session";let ses=null,timer=null,busy=false,again=false,status="";
   try{ses=JSON.parse(localStorage.getItem(SK)||"null")}catch(e){}
-  const on=()=>!!(CLOUD.url&&CLOUD.anonKey&&!window.claude);
+  const on=()=>!!(CLOUD.url&&CLOUD.anonKey&&!window.claude&&!DEMO);
   const keep=x=>{ses=x;try{x?localStorage.setItem(SK,JSON.stringify(x)):localStorage.removeItem(SK)}catch(e){}};
   const fromAuth=j=>({access:j.access_token,refresh:j.refresh_token,exp:Date.now()+(j.expires_in||3600)*1000,uid:j.user&&j.user.id,email:j.user&&j.user.email});
   async function auth(path,body){const r=await fetch(CLOUD.url+"/auth/v1/"+path,{method:"POST",headers:{apikey:CLOUD.anonKey,"Content-Type":"application/json"},body:JSON.stringify(body)});const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.msg||j.error_description||j.message||"Sign-in failed");return j}
@@ -868,7 +950,7 @@ const Social=(()=>{
 function allDrives(){return Social.ok()?[...S.drives,...Social.SOC.drives.filter(r=>!S.drives.some(d=>d.id===r.id))]:S.drives}
 function findDrive(id){return S.drives.find(x=>x.id===id)||Social.SOC.posts.get(id)||Social.SOC.drives.find(x=>x.id===id)||(Social.SOC.near||[]).find(x=>x.id===id)}
 
-let S=load();
+let S=DEMO?demoWorld():load();
 if(!S||S.v!==2){S=seed();save()}
 lastSJ=JSON.stringify(S.settings);
 // Example drives are only there to show how things work; they go away once you have a real drive of your own.
@@ -1919,7 +2001,7 @@ function matchLimit(p,head){const kx=Math.cos(rad(p[0]))*111320,ky=110540;let be
     let pen=0,dir=1;if(head!=null){const sb=Math.atan2(dx,dy)*180/Math.PI;let diff=Math.abs(((head-sb)%360+540)%360-180);dir=diff<90?1:-1;diff=Math.min(diff,180-diff);pen=diff>40?25:diff/4}
     const score=d+pen;if(!best||score<best.score)best={score,ms:dir>0?(w.fwd||w.ms):(w.bwd||w.ms)}}
   return best&&best.ms}
-function limitsUpdate(){if(!REC.on||S.settings.limits===false)return;const n=REC.pts.length;if(!n)return;const p=REC.pts[n-1];
+function limitsUpdate(){if(!REC.on||S.settings.limits===false||DEMO)return;const n=REC.pts.length;if(!n)return;const p=REC.pts[n-1];
   limitTile(p[0],p[1]);const head=n>1&&hav(REC.pts[n-2],p)>3?bearing(REC.pts[n-2],p):null;const m=matchLimit(p,head);
   if(m){LIMITS.cur=m;LIMITS.curAt=Date.now()}else if(Date.now()-LIMITS.curAt>15000)LIMITS.cur=null}
 function limitSign(ms){if(!ms)return"";const v=Math.round(fSpeed(ms)/(U()==="mi"?1:1));const val=U()==="mi"?Math.round(v/5)*5:Math.round(v);
@@ -2959,7 +3041,10 @@ window.addEventListener("hashchange",()=>{
 let rz,lastW=window.innerWidth;window.addEventListener("resize",()=>{clearTimeout(rz);rz=setTimeout(()=>{if(window.innerWidth===lastW)return;lastW=window.innerWidth;if($("#sheet").hidden)render()},200)});
 const authHash=/access_token=|error_description=/.test(location.hash)?location.hash:null;if(authHash)history.replaceState(null,"",location.pathname+"#you");
 if(!location.hash)history.replaceState(null,"",location.pathname+location.search+"#record");
+if(DEMO){history.replaceState(null,"",location.pathname+location.search+"#"+({live:"record",garage:"you",drive:"feed",runs:"feed",share:"feed",plan:"routes"}[DEMO]||DEMO));const b=document.querySelector(".beta");if(b)b.parentNode.remove()}
 render();loadAvatar();autoConnect();
+// the app's web view can settle scrolled down while the header and maps size themselves, so hold the top for 20 s
+if(DEMO){demoView(DEMO);const t0=Date.now(),top=setInterval(()=>{if(Date.now()-t0>20000)clearInterval(top);else if($("#sheet").hidden&&!REC.on&&window.scrollY)window.scrollTo(0,0)},250)}
 // iOS Home Screen apps can leave the fixed tab bar floating mid-screen after the share sheet
 // (or a keyboard it opened) closes, until the page is scrolled. Nudge the layout to re-seat it.
 // Never nudge while the page is being scrolled: Safari resizes the viewport as its toolbar shows and hides,

@@ -57,7 +57,7 @@ Everything App Store Connect asks for, filled in where it can be. Items marked *
 
 **What's New (1.0):** First release.
 
-**Screenshots** (you take them; Claude can frame them): iPhone 6.9" display, 1320 x 2868 portrait, 3 to 10 of them. Suggested: feed, a drive with map and stats, timed runs and g-force, driving screen, garage page, share card. Simulator: iPhone 17 Pro Max (or 16 Pro Max), File, Save Screen.
+**Screenshots** (you take them; Claude can frame them): iPhone 6.9" display, 1320 x 2868 portrait, 3 to 10 of them. Suggested: feed, a drive with map and stats, timed runs and g-force, driving screen, garage page, share card. Simulator: iPhone 17 Pro Max (or 16 Pro Max), File, Save Screen. For clean pictures with no account or real data, launch with the screenshot mode: `xcrun simctl launch <device> com.itschefff.dragondrive -demo <view>`, where view is feed, drive, runs, live, routes, plan, you, garage or share (a fixed example world on real Marin roads; `?demo=<view>` does the same on the website). Then `xcrun simctl io <device> screenshot <file>.png`.
 
 ## App Privacy (the "nutrition label")
 
