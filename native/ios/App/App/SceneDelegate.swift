@@ -49,5 +49,13 @@ class DDBridgeViewController: CAPBridgeViewController {
     override func capacitorDidLoad() {
         bridge?.registerPluginInstance(DriveRecorderPlugin())
         bridge?.registerPluginInstance(GoProPlugin())
+        // Screenshot mode for App Store pictures: `xcrun simctl launch <device> com.itschefff.dragondrive -demo <view>`
+        // (feed, drive, runs, live, routes, plan, you, garage, share). The page then shows a fixed example world and
+        // never reads or writes this phone's data (demoWorld in app.html). A normal launch has no -demo argument.
+        if let view = UserDefaults.standard.string(forKey: "demo") {
+            let safe = view.filter { $0.isLetter }
+            let script = WKUserScript(source: "window.ddDemo=\"\(safe)\";", injectionTime: .atDocumentStart, forMainFrameOnly: true)
+            webView?.configuration.userContentController.addUserScript(script)
+        }
     }
 }
