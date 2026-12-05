@@ -36,7 +36,7 @@ It's a static, installable web app with no build tools.
 
 - **Locally:** `python3 -m http.server` in this folder, then open http://localhost:8000. Browsers only allow GPS and Bluetooth on `localhost` or HTTPS.
 - **On your phone:** open the live site and use "Add to Home Screen".
-- **iPhone app:** see [native/README.md](native/README.md).
+- **iPhone app:** on the App Store at https://apps.apple.com/us/app/dragon-drive-drive-logging/id6836188788 (live 2026-12-05; `APPSTORE` in `index.html`, linked from the You page footer and the Bluetooth notice, website only). Build notes: [native/README.md](native/README.md).
 
 
 ## Files
