@@ -641,6 +641,7 @@ function seed(){
 // Running inside the iOS app (Capacitor) instead of a browser. Links people share always point at the website.
 const NATIVE=!!(window.Capacitor&&Capacitor.isNativePlatform&&Capacitor.isNativePlatform());
 const SITE="https://dragondrive.turboloser.co/";
+const APPSTORE="https://apps.apple.com/us/app/dragon-drive-drive-logging/id6836188788";
 const appUrl=()=>NATIVE?SITE:location.origin+location.pathname;
 const CLOUD={url:"https://wvvqxedrjyqgvjmdzsws.supabase.co",anonKey:"sb_publishable_4vr932RNVitzY40hs4g0nA_xfH_KX2J"};
 const Sync=(()=>{
@@ -1528,7 +1529,7 @@ function viewRecord(){
       <div class="sources" role="group" aria-label="Data source">${Object.entries(SOURCES).map(([k,s])=>`<button class="src" type="button" data-src="${k}" aria-pressed="${src===k}" ${REC.on?"disabled":""}><b>${s.name}</b><span>${s.note}</span></button>`).join("")}</div>
       ${src==="phone"?`<label class="check"><input type="checkbox" id="motion" ${S.settings.motion?"checked":""}> Use the phone's motion sensors for g-force (mount the phone so it can't slide)</label>`:
         `<div class="dev" id="dev-status"></div><div class="row"><button class="btn primary" id="connect" type="button" ${hasBLE?"":"disabled"}>Connect ${SOURCES[src].name}</button></div>
-         ${hasBLE?"":`<div class="notice">Bluetooth devices need Chrome or Edge on Android, Windows, macOS or ChromeOS. iPhone browsers don't support Web Bluetooth yet, so on iPhone use Phone GPS.</div>`}
+         ${hasBLE?"":`<div class="notice">Bluetooth devices need Chrome or Edge on Android, Windows, macOS or ChromeOS. iPhone browsers don't support Web Bluetooth yet, so on iPhone use Phone GPS, or get the <a href="${APPSTORE}" target="_blank" rel="noopener">Dragon Drive app</a>, which connects to Bluetooth devices.</div>`}
          ${src==="dragy"?`<p class="muted small" style="margin:0">Dragy doesn't publish its Bluetooth format. Dragon Drive tries the standard NMEA GPS format; if your Dragy connects but shows no data, let us know.</p>`:""}`}
     </div>
     ${S.settings.vehicles.length>1?`<div class="panel"><h3>Vehicle</h3><select id="veh" aria-label="Vehicle">${S.settings.vehicles.map(v=>`<option ${v===S.settings.vehicle?"selected":""}>${esc(v)}</option>`).join("")}</select></div>`:""}
@@ -2859,7 +2860,7 @@ function viewYou(){
       <form class="row" id="sync-code-form" hidden><input type="text" id="sync-code" inputmode="numeric" autocomplete="one-time-code" placeholder="Code from the email" maxlength="10" style="flex:1;min-width:0" required><button class="btn primary" type="submit">Sign in</button></form>
       <p class="muted small" style="margin:0"><button class="link-btn" id="pw-show" type="button">Sign in with a password</button></p>
       <form class="row" id="pw-form" hidden><input type="password" id="pw-in" placeholder="Password" autocomplete="current-password" style="flex:1;min-width:0" required><button class="btn primary" type="submit">Sign in</button></form>`}</div>`:""}
-    <p class="muted small legal" style="margin:0;text-align:center"><a href="${SITE}privacy.html" target="_blank" rel="noopener">Privacy</a> · <a href="${SITE}terms.html" target="_blank" rel="noopener">Terms</a> · <a href="${SITE}support.html" target="_blank" rel="noopener">Support</a></p>
+    <p class="muted small legal" style="margin:0;text-align:center"><a href="${SITE}privacy.html" target="_blank" rel="noopener">Privacy</a> · <a href="${SITE}terms.html" target="_blank" rel="noopener">Terms</a> · <a href="${SITE}support.html" target="_blank" rel="noopener">Support</a>${NATIVE?"":` · <a href="${APPSTORE}" target="_blank" rel="noopener">iPhone app</a>`}</p>
   </div>`;
   $("#me-name").onchange=e=>{S.settings.name=e.target.value.trim();save();toast("Name saved")};
   $("#av-pick").onclick=()=>pickImage(async f=>{await photos.put("avatar:me",await squareCrop(f,400));S.settings.avatar=true;S.settings.avatarAt=Date.now();save();await loadAvatar();render();toast("Profile photo updated")});
