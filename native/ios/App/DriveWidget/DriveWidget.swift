@@ -20,12 +20,29 @@ private let orange = Color(red: 1.0, green: 0.42, blue: 0.1)
 private let driveURL = URL(string: "dragondrive://drive")
 
 struct DriveLiveActivity: Widget {
+    // iOS 18+ lets the activity say what it looks like in the small family, which is what CarPlay's dashboard draws
+    // (iOS 26). Without it CarPlay builds the tile from the compact island views and the tap URL may not be used.
+    @WidgetConfigurationBuilder
     var body: some WidgetConfiguration {
+        if #available(iOS 18.0, *) {
+            config().supplementalActivityFamilies([.small])
+        } else {
+            config()
+        }
+    }
+
+    private func config() -> some WidgetConfiguration {
         ActivityConfiguration(for: DriveActivityAttributes.self) { ctx in
-            LockScreenView(ctx: ctx)
-                .activityBackgroundTint(Color.black.opacity(0.85))
-                .activitySystemActionForegroundColor(.white)
-                .widgetURL(driveURL)
+            Group {
+                if #available(iOS 18.0, *) {
+                    FamilyView(ctx: ctx)
+                } else {
+                    LockScreenView(ctx: ctx)
+                }
+            }
+            .activityBackgroundTint(Color.black.opacity(0.85))
+            .activitySystemActionForegroundColor(.white)
+            .widgetURL(driveURL)
         } dynamicIsland: { ctx in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
@@ -51,6 +68,26 @@ struct DriveLiveActivity: Widget {
             }
             // CarPlay draws the dashboard tile from the compact views above, so the tap URL goes on the island too.
             .widgetURL(driveURL)
+        }
+    }
+}
+
+// Picks the small layout (CarPlay dashboard, Apple Watch) or the usual lock screen one.
+@available(iOS 18.0, *)
+struct FamilyView: View {
+    @Environment(\.activityFamily) var family
+    let ctx: ActivityViewContext<DriveActivityAttributes>
+    var body: some View {
+        if family == .small {
+            HStack(spacing: 8) {
+                Image(systemName: "record.circle").foregroundColor(orange)
+                Text(timerInterval: ctx.attributes.start...Date.distantFuture, countsDown: false)
+                    .font(.title3).monospacedDigit().foregroundColor(.white)
+                Spacer(minLength: 0)
+            }
+            .padding(12)
+        } else {
+            LockScreenView(ctx: ctx)
         }
     }
 }
