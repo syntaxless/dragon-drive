@@ -22,7 +22,6 @@ private let driveURL = URL(string: "dragondrive://drive")
 struct DriveLiveActivity: Widget {
     // iOS 18+ lets the activity say what it looks like in the small family, which is what CarPlay's dashboard draws
     // (iOS 26). Without it CarPlay builds the tile from the compact island views and the tap URL may not be used.
-    @WidgetConfigurationBuilder
     var body: some WidgetConfiguration {
         if #available(iOS 18.0, *) {
             config().supplementalActivityFamilies([.small])
