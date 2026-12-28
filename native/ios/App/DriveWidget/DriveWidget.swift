@@ -8,7 +8,11 @@ import AppIntents
 @main
 struct DriveWidgetBundle: WidgetBundle {
     var body: some Widget {
-        DriveLiveActivity()
+        if #available(iOS 18.0, *) {
+            DriveLiveActivity18()
+        } else {
+            DriveLiveActivity()
+        }
         DriveOpenWidget()
     }
 }
@@ -57,18 +61,19 @@ struct DriveOpenWidget: Widget {
     }
 }
 
-struct DriveLiveActivity: Widget {
-    // iOS 18+ lets the activity say what it looks like in the small family, which is what CarPlay's dashboard draws
-    // (iOS 26). Without it CarPlay builds the tile from the compact island views and the tap URL may not be used.
-    var body: some WidgetConfiguration {
-        if #available(iOS 18.0, *) {
-            config().supplementalActivityFamilies([.small])
-        } else {
-            config()
-        }
-    }
+// iOS 18+ lets the activity say what it looks like in the small family, which is what CarPlay's dashboard draws
+// (iOS 26). Without it CarPlay builds the tile from the compact island views and the tap URL may not be used.
+// Two widgets share one configuration because the modifier can't be applied conditionally to the same type.
+@available(iOS 18.0, *)
+struct DriveLiveActivity18: Widget {
+    var body: some WidgetConfiguration { driveConfig().supplementalActivityFamilies([.small]) }
+}
 
-    private func config() -> some WidgetConfiguration {
+struct DriveLiveActivity: Widget {
+    var body: some WidgetConfiguration { driveConfig() }
+}
+
+private func driveConfig() -> some WidgetConfiguration {
         ActivityConfiguration(for: DriveActivityAttributes.self) { ctx in
             Group {
                 if #available(iOS 18.0, *) {
@@ -107,7 +112,6 @@ struct DriveLiveActivity: Widget {
             .widgetURL(driveURL)
         }
     }
-}
 
 // Picks the small layout (CarPlay dashboard, Apple Watch) or the usual lock screen one.
 @available(iOS 18.0, *)
