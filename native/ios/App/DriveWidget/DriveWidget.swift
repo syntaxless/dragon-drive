@@ -9,6 +9,7 @@ import AppIntents
 struct DriveWidgetBundle: WidgetBundle {
     var body: some Widget {
         DriveLiveActivity()
+        DriveOpenWidget()
     }
 }
 
@@ -18,6 +19,43 @@ private let orange = Color(red: 1.0, green: 0.42, blue: 0.1)
 // Follow a route) with this URL; on the lock screen and Dynamic Island it opens the app on the phone, as before.
 // Registered in the app's Info.plist (CFBundleURLTypes); CarPlayPlugin.swift and SceneDelegate.swift read it.
 private let driveURL = URL(string: "dragondrive://drive")
+
+// A real (home screen / CarPlay dashboard) widget. Apple documents widgetURL -> the app's CarPlay screen for widgets
+// only, and the Live Activity's tile did not open it in a real car (build 19), so this one is offered on the dashboard
+// beside it. It holds no live state: the tap is the point (it opens the car screen, where Finish drive is).
+struct OpenEntry: TimelineEntry { let date = Date() }
+struct OpenProvider: TimelineProvider {
+    func placeholder(in context: Context) -> OpenEntry { OpenEntry() }
+    func getSnapshot(in context: Context, completion: @escaping (OpenEntry) -> Void) { completion(OpenEntry()) }
+    func getTimeline(in context: Context, completion: @escaping (Timeline<OpenEntry>) -> Void) {
+        completion(Timeline(entries: [OpenEntry()], policy: .never))
+    }
+}
+struct OpenView: View {
+    var body: some View {
+        VStack(spacing: 6) {
+            Image(systemName: "steeringwheel").font(.largeTitle).foregroundColor(orange)
+            Text("Dragon Drive").font(.headline)
+            Text("Tap to open").font(.caption).foregroundColor(.secondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .widgetURL(driveURL)
+    }
+}
+struct DriveOpenWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "DriveOpen", provider: OpenProvider()) { _ in
+            if #available(iOS 17.0, *) {
+                OpenView().containerBackground(.black, for: .widget)
+            } else {
+                OpenView().background(Color.black)
+            }
+        }
+        .configurationDisplayName("Dragon Drive")
+        .description("Open Dragon Drive, on the phone or in the car.")
+        .supportedFamilies([.systemSmall])
+    }
+}
 
 struct DriveLiveActivity: Widget {
     // iOS 18+ lets the activity say what it looks like in the small family, which is what CarPlay's dashboard draws
