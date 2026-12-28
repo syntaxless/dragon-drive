@@ -9,6 +9,7 @@ import AppIntents
 struct DriveWidgetBundle: WidgetBundle {
     var body: some Widget {
         DriveLiveActivity()
+        DriveOpenWidget()
     }
 }
 
@@ -19,13 +20,55 @@ private let orange = Color(red: 1.0, green: 0.42, blue: 0.1)
 // Registered in the app's Info.plist (CFBundleURLTypes); CarPlayPlugin.swift and SceneDelegate.swift read it.
 private let driveURL = URL(string: "dragondrive://drive")
 
-struct DriveLiveActivity: Widget {
+// A real (home screen / CarPlay dashboard) widget. Apple documents widgetURL -> the app's CarPlay screen for widgets
+// only, and the Live Activity's tile did not open it in a real car (build 19), so this one is offered on the dashboard
+// beside it. It holds no live state: the tap is the point (it opens the car screen, where Finish drive is).
+struct OpenEntry: TimelineEntry { let date = Date() }
+struct OpenProvider: TimelineProvider {
+    func placeholder(in context: Context) -> OpenEntry { OpenEntry() }
+    func getSnapshot(in context: Context, completion: @escaping (OpenEntry) -> Void) { completion(OpenEntry()) }
+    func getTimeline(in context: Context, completion: @escaping (Timeline<OpenEntry>) -> Void) {
+        completion(Timeline(entries: [OpenEntry()], policy: .never))
+    }
+}
+struct OpenView: View {
+    var body: some View {
+        VStack(spacing: 6) {
+            Image(systemName: "steeringwheel").font(.largeTitle).foregroundColor(orange)
+            Text("Dragon Drive").font(.headline)
+            Text("Tap to open").font(.caption).foregroundColor(.secondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .widgetURL(driveURL)
+    }
+}
+struct DriveOpenWidget: Widget {
     var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "DriveOpen", provider: OpenProvider()) { _ in
+            if #available(iOS 17.0, *) {
+                OpenView().containerBackground(.black, for: .widget)
+            } else {
+                OpenView().background(Color.black)
+            }
+        }
+        .configurationDisplayName("Dragon Drive")
+        .description("Open Dragon Drive, on the phone or in the car.")
+        .supportedFamilies([.systemSmall])
+    }
+}
+
+// The extension needs iOS 18 (its deployment target) for the small family, which is what CarPlay's dashboard draws
+// (iOS 26). Without it CarPlay builds the tile from the compact island views and the tap URL may not be used.
+struct DriveLiveActivity: Widget {
+    var body: some WidgetConfiguration { driveConfig().supplementalActivityFamilies([.small]) }
+}
+
+private func driveConfig() -> some WidgetConfiguration {
         ActivityConfiguration(for: DriveActivityAttributes.self) { ctx in
-            LockScreenView(ctx: ctx)
-                .activityBackgroundTint(Color.black.opacity(0.85))
-                .activitySystemActionForegroundColor(.white)
-                .widgetURL(driveURL)
+            FamilyView(ctx: ctx)
+            .activityBackgroundTint(Color.black.opacity(0.85))
+            .activitySystemActionForegroundColor(.white)
+            .widgetURL(driveURL)
         } dynamicIsland: { ctx in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
@@ -51,6 +94,24 @@ struct DriveLiveActivity: Widget {
             }
             // CarPlay draws the dashboard tile from the compact views above, so the tap URL goes on the island too.
             .widgetURL(driveURL)
+        }
+    }
+
+// Picks the small layout (CarPlay dashboard, Apple Watch) or the usual lock screen one.
+struct FamilyView: View {
+    @Environment(\.activityFamily) var family
+    let ctx: ActivityViewContext<DriveActivityAttributes>
+    var body: some View {
+        if family == .small {
+            HStack(spacing: 8) {
+                Image(systemName: "record.circle").foregroundColor(orange)
+                Text(timerInterval: ctx.attributes.start...Date.distantFuture, countsDown: false)
+                    .font(.title3).monospacedDigit().foregroundColor(.white)
+                Spacer(minLength: 0)
+            }
+            .padding(12)
+        } else {
+            LockScreenView(ctx: ctx)
         }
     }
 }

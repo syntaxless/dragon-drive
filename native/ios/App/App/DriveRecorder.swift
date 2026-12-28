@@ -483,7 +483,7 @@ final class DriveRecorder: NSObject {
     private var noticeSeq = 0
     func publish(notice: String? = nil) {
         var s: [String: Any] = ["available": true, "recording": recording]
-        if recording { s["time"] = timeText(); s["dist"] = distText() }
+        if recording { s["time"] = timeText(); s["dist"] = distText(); s["startAt"] = startedAt.timeIntervalSince1970 }
         liveActivity()
         if let n = notice { noticeSeq += 1; s["notice"] = n; s["noticeId"] = "rec\(noticeSeq)" }
         DispatchQueue.main.async { NotificationCenter.default.post(name: DriveRecorder.stateName, object: nil, userInfo: s) }

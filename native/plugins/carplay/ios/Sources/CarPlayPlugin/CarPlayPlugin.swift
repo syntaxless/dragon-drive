@@ -163,8 +163,8 @@ public class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelega
         root = t
         interfaceController.setRootTemplate(t, animated: false, completion: nil)
         lastShape = shape(); lastDraw = Date()
-        // Picks up the 10-second refresh of time and distance even if the page sends nothing new.
-        timer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in self?.refresh() }
+        // Redraws once a second so the drive's clock ticks (the draw below only does anything while recording).
+        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.refresh() }
         hub.send("connected")
     }
 
@@ -244,7 +244,7 @@ public class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelega
     func refresh() {
         guard let root = root else { return }
         let s = shape()
-        if s != lastShape || Date().timeIntervalSince(lastDraw) >= 9.5 {
+        if s != lastShape || Date().timeIntervalSince(lastDraw) >= (recording ? 0.95 : 9.5) {
             lastShape = s; lastDraw = Date()
             root.updateSections(mainSections())
             routesList?.updateSections(routeSections())
@@ -255,6 +255,11 @@ public class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelega
                 alert(n, [CPAlertAction(title: "OK", style: .cancel) { [weak self] _ in self?.dismissAlert() }])
             }
         }
+    }
+
+    private func clockText(_ secs: Double) -> String {
+        let s = max(0, Int(secs))
+        return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
     }
 
     private func mainSections() -> [CPListSection] {
@@ -269,7 +274,9 @@ public class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelega
             }
         } else if recording {
             // The recorder's numbers for its drive (they keep coming with the phone locked), else the page's.
-            let detail = (nativeOn ? [rstr("time"), rstr("dist")] : [str("time"), str("dist")]).compactMap { $0 }.joined(separator: " · ")
+            // The recorder publishes every 5 s, so the clock is counted here from the drive's start; distance is its last.
+            let clock = (hub.recorder["startAt"] as? Double).map { clockText(Date().timeIntervalSince1970 - $0) } ?? rstr("time")
+            let detail = (nativeOn ? [clock, rstr("dist")] : [str("time"), str("dist")]).compactMap { $0 }.joined(separator: " · ")
             drive = CPListItem(text: "Finish drive", detailText: detail.isEmpty ? "Recording" : "Recording · " + detail,
                                image: UIImage(systemName: "stop.circle.fill"))
             drive.handler = { [weak self] _, done in self?.confirmFinish(); done() }
